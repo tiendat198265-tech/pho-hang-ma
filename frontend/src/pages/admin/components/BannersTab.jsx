@@ -872,7 +872,7 @@ export default function BannersTab({ token }) {
                     {b.isPureImage ? (
                       <span className="text-gray-400 italic">Chế độ ảnh sản phẩm thuần</span>
                     ) : (
-                      <span>Nút chính: <strong className="text-gray-700">{b.linkText || 'Xem Ngay'}</strong></span>
+                      <span>Nút chính: <strong className="text-gray-700">{b.linkText || 'Không có nút'}</strong></span>
                     )}
                   </div>
 

@@ -389,7 +389,10 @@ export default function BannerDisplay({
   );
 
   return (
-    <div ref={rootRef} className={`w-full select-none ${bgContainerClass} ${className}`}>
+    <div
+      ref={rootRef}
+      className={`w-full select-none ${bgContainerClass} ${heightClassOverride} ${className}`}
+    >
       {/* MEDIA FRAME (Auto-adapts aspect ratio per device width) */}
       <div
         ref={mediaFrameRef}
@@ -401,7 +404,9 @@ export default function BannerDisplay({
                 ...getMaxHeightStyle(),
               }
         }
-        className={`relative w-full overflow-hidden ${bgContainerClass} ${heightClassOverride}`}
+        className={`relative w-full overflow-hidden ${bgContainerClass} ${
+          heightClassOverride ? 'h-full' : ''
+        }`}
         onWheel={handleWheel}
       >
         {/* 1. Soft Blurred Backdrop (Preserves original photo colors, fills side/top gaps seamlessly) */}
