@@ -138,7 +138,7 @@ const bannerSchema = new mongoose.Schema(
     },
     aspectRatio: {
       type: Number,
-      default: 2.63,
+      default: null,
     },
     customRatioWidth: {
       type: Number,
@@ -174,13 +174,13 @@ const bannerSchema = new mongoose.Schema(
       default: 0,
     },
     focalPoint: {
-      type: String,
-      default: 'center',
+      type: mongoose.Schema.Types.Mixed,
+      default: () => ({ x: 50, y: 50 }),
     },
     fitMode: {
       type: String,
       enum: ['cover', 'contain', 'fill'],
-      default: 'cover',
+      default: 'contain',
     },
     bgStyle: {
       type: String,
@@ -190,10 +190,10 @@ const bannerSchema = new mongoose.Schema(
     deviceSettings: {
       type: mongoose.Schema.Types.Mixed,
       default: () => ({
-        desktop: { aspectRatio: 2.63, zoomX: 100, zoomY: 100, positionX: 0, positionY: 0, focalPoint: 'center' },
-        laptop: { aspectRatio: 2.4, zoomX: 100, zoomY: 100, positionX: 0, positionY: 0, focalPoint: 'center' },
-        tablet: { aspectRatio: 1.8, zoomX: 100, zoomY: 100, positionX: 0, positionY: 0, focalPoint: 'center' },
-        mobile: { aspectRatio: 1.2, zoomX: 100, zoomY: 100, positionX: 0, positionY: 0, focalPoint: 'center' },
+        desktop: { aspectRatio: null, zoomX: 100, zoomY: 100, positionX: 0, positionY: 0 },
+        laptop: { aspectRatio: null, zoomX: 100, zoomY: 100, positionX: 0, positionY: 0 },
+        tablet: { aspectRatio: null, zoomX: 100, zoomY: 100, positionX: 0, positionY: 0 },
+        mobile: { aspectRatio: null, zoomX: 100, zoomY: 100, positionX: 0, positionY: 0 },
       }),
     },
   },

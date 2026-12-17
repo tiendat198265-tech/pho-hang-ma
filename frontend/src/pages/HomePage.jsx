@@ -134,9 +134,9 @@ export default function HomePage() {
 
   return (
     <div className="w-full bg-[#FAF7F2] min-h-screen">
-      {/* 1. HERO SLIDER SECTION (TRÀN VIỀN - TỐI GIẢN - TÔN VINH ẢNH BANNER NGUYÊN BẢN) */}
+      {/* 1. HERO SLIDER SECTION (TỰ ĐỘNG CO GIÃN THEO THIẾT BỊ - TÔN VINH ẢNH BANNER NGUYÊN BẢN) */}
       {loading ? (
-        <section className="w-full h-[380px] sm:h-[480px] md:h-[540px] lg:h-[630px] bg-[#1E120D] relative overflow-hidden flex items-end p-5 sm:p-10 lg:p-14 select-none">
+        <section className="w-full aspect-[4/3] sm:aspect-[16/9] lg:aspect-[16/7] max-h-[640px] bg-[#1E120D] relative overflow-hidden flex items-end p-5 sm:p-10 lg:p-14 select-none">
           {/* Subtle moving gold ray shimmer */}
           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-[#C59B27]/15 to-transparent -translate-x-full animate-gold-shimmer pointer-events-none" />
           
@@ -153,14 +153,16 @@ export default function HomePage() {
         </section>
       ) : heroBanners.length > 0 ? (
         <section
-          className="w-full h-[380px] sm:h-[480px] md:h-[540px] lg:h-[630px] relative overflow-hidden bg-[#1E120D] select-none group"
+          className={`w-full relative overflow-hidden bg-[#1E120D] select-none group ${
+            heroBanners.length > 1 && activeBanner && !activeBanner.isPureImage ? 'pb-7 sm:pb-0' : ''
+          }`}
           onMouseEnter={() => setIsPaused(true)}
           onMouseLeave={() => setIsPaused(false)}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
         >
-          {/* Stacked Slides with Hardware-accelerated Silky Cross-fade */}
+          {/* Stacked Slides with Responsive Flow Height & Silky Cross-fade */}
           {heroBanners.map((banner, idx) => {
             const isCurrent = currentSlide === idx;
             const isPrevious = prevSlide === idx && isTransitioning;
@@ -173,19 +175,18 @@ export default function HomePage() {
                   transform: 'translateZ(0)',
                   backfaceVisibility: 'hidden',
                 }}
-                className={`absolute inset-0 w-full h-full transition-opacity duration-700 ease-out ${
+                className={`w-full transition-opacity duration-700 ease-out ${
                   isCurrent
-                    ? 'opacity-100 z-20 pointer-events-auto visible'
+                    ? 'relative opacity-100 z-20 pointer-events-auto visible'
                     : isPrevious
-                    ? 'opacity-100 z-10 pointer-events-none visible'
-                    : 'opacity-0 z-0 pointer-events-none invisible'
+                    ? 'absolute inset-0 h-full opacity-100 z-10 pointer-events-none visible'
+                    : 'absolute inset-0 h-full opacity-0 z-0 pointer-events-none invisible'
                 }`}
               >
                 <BannerDisplay
                   banner={banner}
                   isInteractive={false}
                   isLivePreview={false}
-                  heightClassOverride="h-full w-full"
                   isActive={isCurrent}
                 />
               </div>
@@ -197,7 +198,7 @@ export default function HomePage() {
             <>
               <button
                 onClick={handlePrevSlide}
-                className="absolute left-2 sm:left-6 top-1/2 -translate-y-1/2 z-30 w-9 h-9 sm:w-12 sm:h-12 rounded-full bg-black/40 hover:bg-[#8B1E21] text-white border border-white/20 hover:border-[#C59B27] backdrop-blur-md flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 shadow-2xl opacity-80 hover:opacity-100"
+                className="absolute left-2 sm:left-6 top-24 sm:top-1/2 -translate-y-1/2 z-30 w-9 h-9 sm:w-12 sm:h-12 rounded-full bg-black/40 hover:bg-[#8B1E21] text-white border border-white/20 hover:border-[#C59B27] backdrop-blur-md flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 shadow-2xl opacity-80 hover:opacity-100"
                 title="Banner trước"
                 aria-label="Previous slide"
               >
@@ -206,7 +207,7 @@ export default function HomePage() {
 
               <button
                 onClick={handleNextSlide}
-                className="absolute right-2 sm:right-6 top-1/2 -translate-y-1/2 z-30 w-9 h-9 sm:w-12 sm:h-12 rounded-full bg-black/40 hover:bg-[#8B1E21] text-white border border-white/20 hover:border-[#C59B27] backdrop-blur-md flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 shadow-2xl opacity-80 hover:opacity-100"
+                className="absolute right-2 sm:right-6 top-24 sm:top-1/2 -translate-y-1/2 z-30 w-9 h-9 sm:w-12 sm:h-12 rounded-full bg-black/40 hover:bg-[#8B1E21] text-white border border-white/20 hover:border-[#C59B27] backdrop-blur-md flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 shadow-2xl opacity-80 hover:opacity-100"
                 title="Banner tiếp"
                 aria-label="Next slide"
               >
@@ -214,7 +215,7 @@ export default function HomePage() {
               </button>
 
               {/* Bottom Slider Indicators with Luxury Progress Pills */}
-              <div className="absolute bottom-5 sm:bottom-7 inset-x-0 z-30 flex items-center justify-center gap-2.5">
+              <div className="absolute bottom-2.5 sm:bottom-6 inset-x-0 z-30 flex items-center justify-center gap-2.5">
                 {heroBanners.map((_, idx) => {
                   const isCurrent = currentSlide === idx;
                   return (

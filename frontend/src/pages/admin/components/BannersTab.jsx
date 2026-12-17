@@ -45,6 +45,61 @@ import {
 } from 'lucide-react';
 import ConfirmModal from './ConfirmModal';
 import BannerDisplay from '../../../components/BannerDisplay';
+import {
+  BANNER_BREAKPOINTS,
+  DEVICE_KEYS,
+  createDefaultDeviceSettings,
+  normalizeDeviceSettings,
+  resolveFocalPoint,
+  useElementWidth,
+} from '../../../components/bannerBreakpoints';
+
+/**
+ * DeviceFrame: Renders BannerDisplay inside a true-width viewport (1600 / 1280 / 768 / 390px)
+ * scaled down proportionally so container-width breakpoints match the live site 100%.
+ */
+function DeviceFrame({ targetWidth, children }) {
+  const wrapperRef = useRef(null);
+  const innerRef = useRef(null);
+  const availWidth = useElementWidth(wrapperRef);
+  const [innerHeight, setInnerHeight] = useState(0);
+
+  useEffect(() => {
+    const el = innerRef.current;
+    if (!el) return;
+    const updateH = () => {
+      const h = el.offsetHeight || el.getBoundingClientRect().height || 0;
+      if (h > 0) setInnerHeight(h);
+    };
+    updateH();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateH);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+  }, [targetWidth, children]);
+
+  const scale = availWidth > 0 ? Math.min(1, availWidth / targetWidth) : 0.4;
+
+  return (
+    <div
+      ref={wrapperRef}
+      className="w-full relative overflow-hidden"
+      style={{ height: innerHeight > 0 ? `${Math.ceil(innerHeight * scale)}px` : 'auto' }}
+    >
+      <div
+        ref={innerRef}
+        style={{
+          width: `${targetWidth}px`,
+          transform: `scale(${scale})`,
+          transformOrigin: 'top left',
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export default function BannersTab({ token }) {
   const [banners, setBanners] = useState([]);
@@ -82,7 +137,7 @@ export default function BannersTab({ token }) {
     overlay: false,
     overlayOpacity: 30,
     isPureImage: false,
-    aspectRatio: 2.63,
+    aspectRatio: null,
     customRatioWidth: 1920,
     customRatioHeight: 800,
     heightSize: 'LARGE',
@@ -91,10 +146,11 @@ export default function BannersTab({ token }) {
     zoomY: 100,
     positionX: 0,
     positionY: 0,
-    focalPoint: 'center',
-    fitMode: 'cover',
+    focalPoint: { x: 50, y: 50 },
+    fitMode: 'contain',
     bgStyle: 'blur',
     lockAspectRatio: true,
+    deviceSettings: createDefaultDeviceSettings(),
   };
 
   const [formData, setFormData] = useState(initialFormData);
@@ -102,22 +158,17 @@ export default function BannersTab({ token }) {
   const [formError, setFormError] = useState(null);
   const [toastMessage, setToastMessage] = useState(null);
 
-  // Upload Refs & States
+  // Upload Refs & States (Unified 1 upload for all devices)
   const desktopInputRef = useRef(null);
-  const mobileInputRef = useRef(null);
   const desktopVideoInputRef = useRef(null);
-  const mobileVideoInputRef = useRef(null);
   const [uploadingDesktop, setUploadingDesktop] = useState(false);
-  const [uploadingMobile, setUploadingMobile] = useState(false);
   const [uploadingDesktopVideo, setUploadingDesktopVideo] = useState(false);
-  const [uploadingMobileVideo, setUploadingMobileVideo] = useState(false);
 
-  // Image Aspect Ratio Warning
+  // Image Natural Dimensions
   const [naturalImageDimensions, setNaturalImageDimensions] = useState({ width: 0, height: 0, ratio: 0 });
-  const [ratioMismatchWarning, setRatioMismatchWarning] = useState(null);
 
-  // Preview & Interactive Settings
-  const [previewDevice, setPreviewDevice] = useState('DESKTOP'); // 'DESKTOP' | 'LAPTOP' | 'TABLET' | 'MOBILE'
+  // Preview & Interactive Settings ('desktop' | 'laptop' | 'tablet' | 'mobile')
+  const [previewDevice, setPreviewDevice] = useState('desktop');
   const [showFocalPointPicker, setShowFocalPointPicker] = useState(false);
   const [showFullscreenPreview, setShowFullscreenPreview] = useState(false);
 
@@ -156,37 +207,25 @@ export default function BannersTab({ token }) {
     fetchBanners();
   }, []);
 
-  // Check image natural dimensions and inspect ratio mismatch
+  // Inspect natural image dimensions when single imageUrl changes
   useEffect(() => {
-    const targetUrl = previewDevice === 'MOBILE' && formData.mobileImageUrl
-      ? formData.mobileImageUrl
-      : formData.imageUrl;
-
+    const targetUrl = formData.imageUrl || formData.mobileImageUrl;
     if (!targetUrl) {
       setNaturalImageDimensions({ width: 0, height: 0, ratio: 0 });
-      setRatioMismatchWarning(null);
       return;
     }
 
     const img = new Image();
     img.onload = () => {
-      const nw = img.naturalWidth || 1920;
-      const nh = img.naturalHeight || 800;
-      const naturalRatio = Number((nw / nh).toFixed(2));
-      setNaturalImageDimensions({ width: nw, height: nh, ratio: naturalRatio });
-
-      // Compare natural ratio with current banner aspectRatio
-      const diff = Math.abs(naturalRatio - Number(formData.aspectRatio));
-      if (diff > 0.65) {
-        setRatioMismatchWarning(
-          `Ảnh gốc có tỷ lệ ${naturalRatio}:1 (${nw}×${nh}px), trong khi khung banner đang chọn là ${Number(formData.aspectRatio).toFixed(2)}:1. Một phần ảnh sẽ bị cắt (crop). Bạn có thể kéo ảnh trực tiếp trong khung Preview để chọn góc đẹp nhất.`
-        );
-      } else {
-        setRatioMismatchWarning(null);
+      const nw = img.naturalWidth || 0;
+      const nh = img.naturalHeight || 0;
+      if (nw > 0 && nh > 0) {
+        const naturalRatio = Number((nw / nh).toFixed(2));
+        setNaturalImageDimensions({ width: nw, height: nh, ratio: naturalRatio });
       }
     };
     img.src = targetUrl;
-  }, [formData.imageUrl, formData.mobileImageUrl, formData.aspectRatio, previewDevice]);
+  }, [formData.imageUrl, formData.mobileImageUrl]);
 
   // Keyboard shortcut ESC for fullscreen preview
   useEffect(() => {
@@ -199,117 +238,145 @@ export default function BannersTab({ token }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showFullscreenPreview]);
 
-  // Zoom Controls
-  const handleZoomStep = (delta) => {
-    setFormData((prev) => {
-      const currentZoom = prev.zoomX || 100;
-      const nextZoom = Math.min(Math.max(currentZoom + delta, 20), 300);
-      if (prev.lockAspectRatio !== false) {
-        return { ...prev, zoomX: nextZoom, zoomY: nextZoom };
-      }
-      return { ...prev, zoomX: nextZoom };
-    });
-  };
-
-  const handleUnifiedZoom = (val) => {
-    const num = Number(val);
-    setFormData((prev) => ({
-      ...prev,
-      zoomX: num,
-      zoomY: prev.lockAspectRatio !== false ? num : prev.zoomY,
-    }));
-  };
-
-  // Nút ĐẶT LẠI (Reset toàn bộ thông số crop & zoom về mặc định không ảnh hưởng dữ liệu khác)
-  const handleResetAdjustments = () => {
-    setFormData((prev) => ({
-      ...prev,
+  // Current active device settings helper
+  const activeDeviceSettings =
+    formData.deviceSettings?.[previewDevice] || {
+      aspectRatio: null,
       zoomX: 100,
       zoomY: 100,
       positionX: 0,
       positionY: 0,
-      fitMode: 'cover',
-      aspectRatio: 2.63,
-      focalPoint: 'center',
+    };
+
+  const updateCurrentDeviceSetting = (patch) => {
+    setFormData((prev) => {
+      const currentAll = prev.deviceSettings || createDefaultDeviceSettings();
+      const nextDevice = { ...(currentAll[previewDevice] || {}), ...patch };
+      return {
+        ...prev,
+        deviceSettings: {
+          ...currentAll,
+          [previewDevice]: nextDevice,
+        },
+      };
+    });
+  };
+
+  // Zoom Controls (per selected device)
+  const handleZoomStep = (delta) => {
+    setFormData((prev) => {
+      const currentAll = prev.deviceSettings || createDefaultDeviceSettings();
+      const cur = currentAll[previewDevice] || { zoomX: 100, zoomY: 100 };
+      const nextZoom = Math.min(Math.max((cur.zoomX || 100) + delta, 50), 250);
+      const nextDevice =
+        prev.lockAspectRatio !== false
+          ? { ...cur, zoomX: nextZoom, zoomY: nextZoom }
+          : { ...cur, zoomX: nextZoom };
+      return {
+        ...prev,
+        deviceSettings: { ...currentAll, [previewDevice]: nextDevice },
+      };
+    });
+  };
+
+  const handleZoomAxisChange = (axis, val) => {
+    const num = Math.min(Math.max(Number(val) || 100, 50), 250);
+    setFormData((prev) => {
+      const currentAll = prev.deviceSettings || createDefaultDeviceSettings();
+      const cur = currentAll[previewDevice] || { zoomX: 100, zoomY: 100 };
+      const nextDevice =
+        prev.lockAspectRatio !== false
+          ? { ...cur, zoomX: num, zoomY: num }
+          : { ...cur, [axis]: num };
+      return {
+        ...prev,
+        deviceSettings: { ...currentAll, [previewDevice]: nextDevice },
+      };
+    });
+  };
+
+  // Reset current device or all devices
+  const handleResetAdjustments = () => {
+    updateCurrentDeviceSetting({
+      aspectRatio: null,
+      zoomX: 100,
+      zoomY: 100,
+      positionX: 0,
+      positionY: 0,
+    });
+    setFormData((prev) => ({
+      ...prev,
+      focalPoint: { x: 50, y: 50 },
       lockAspectRatio: true,
     }));
-    setIsCustomRatio(false);
-    showToast('Đã đặt lại Zoom về 100%, vị trí X/Y về 0 và khung về mặc định!');
+    showToast(`Đã đặt lại căn chỉnh cho ${BANNER_BREAKPOINTS[previewDevice].label} về tự động!`);
   };
 
-  // Tự động căn đẹp (Auto-fit thông minh dựa vào ảnh gốc)
+  // Tự động căn vừa trên tất cả mọi thiết bị (Mobile, Tablet, Laptop, Desktop)
   const handleAutoSmartFit = () => {
-    const targetUrl = formData.imageUrl || formData.mobileImageUrl;
-    if (!targetUrl) return;
-
-    if (naturalImageDimensions.ratio > 0) {
-      const clampedRatio = Math.min(Math.max(naturalImageDimensions.ratio, 1.2), 3.5);
-      setFormData((prev) => ({
-        ...prev,
-        aspectRatio: clampedRatio,
-        zoomX: 100,
-        zoomY: 100,
-        positionX: 0,
-        positionY: 0,
-        focalPoint: 'center',
-        fitMode: 'cover',
-      }));
-      showToast(`Đã tự động căn đẹp theo tỷ lệ ảnh gốc (${clampedRatio}:1)!`);
-    } else {
-      const img = new Image();
-      img.onload = () => {
-        const rawRatio = Number((img.naturalWidth / img.naturalHeight).toFixed(2));
-        const clampedRatio = Math.min(Math.max(rawRatio, 1.2), 3.5);
-        setFormData((prev) => ({
-          ...prev,
-          aspectRatio: clampedRatio,
-          zoomX: 100,
-          zoomY: 100,
-          positionX: 0,
-          positionY: 0,
-          focalPoint: 'center',
-          fitMode: 'cover',
-        }));
-        showToast(`Đã tự động căn đẹp theo tỷ lệ ảnh gốc (${clampedRatio}:1)!`);
-      };
-      img.src = targetUrl;
-    }
+    setFormData((prev) => ({
+      ...prev,
+      fitMode: 'contain',
+      aspectRatio: null,
+      zoomX: 100,
+      zoomY: 100,
+      positionX: 0,
+      positionY: 0,
+      focalPoint: { x: 50, y: 50 },
+      lockAspectRatio: true,
+      deviceSettings: createDefaultDeviceSettings(),
+    }));
+    setIsCustomRatio(false);
+    setShowFocalPointPicker(false);
+    showToast('Đã bật chế độ Tự động căn vừa cho mọi thiết bị (Mobile, Tablet, Laptop, Desktop)!');
   };
 
-  // Căn nhanh các hướng
+  // Căn nhanh các hướng (tính theo % khung trên thiết bị đang chọn)
   const handleAlign = (type) => {
     switch (type) {
       case 'center':
-        setFormData((prev) => ({ ...prev, positionX: 0, positionY: 0, focalPoint: 'center' }));
+        updateCurrentDeviceSetting({ positionX: 0, positionY: 0 });
+        setFormData((prev) => ({ ...prev, focalPoint: { x: 50, y: 50 } }));
         break;
       case 'left':
-        setFormData((prev) => ({ ...prev, positionX: -80, focalPoint: 'left center' }));
+        updateCurrentDeviceSetting({ positionX: -12 });
+        setFormData((prev) => ({ ...prev, focalPoint: { x: 15, y: 50 } }));
         break;
       case 'right':
-        setFormData((prev) => ({ ...prev, positionX: 80, focalPoint: 'right center' }));
+        updateCurrentDeviceSetting({ positionX: 12 });
+        setFormData((prev) => ({ ...prev, focalPoint: { x: 85, y: 50 } }));
         break;
       case 'top':
-        setFormData((prev) => ({ ...prev, positionY: -60, focalPoint: 'center top' }));
+        updateCurrentDeviceSetting({ positionY: -12 });
+        setFormData((prev) => ({ ...prev, focalPoint: { x: 50, y: 15 } }));
         break;
       case 'bottom':
-        setFormData((prev) => ({ ...prev, positionY: 60, focalPoint: 'center bottom' }));
+        updateCurrentDeviceSetting({ positionY: 12 });
+        setFormData((prev) => ({ ...prev, focalPoint: { x: 50, y: 85 } }));
         break;
       default:
         break;
     }
   };
 
-  // Xử lý Custom Aspect Ratio
+  // Xử lý Custom Aspect Ratio cho thiết bị đang chọn
   const handleCustomRatioChange = (w, h) => {
     const numW = Math.max(Number(w) || 1, 1);
     const numH = Math.max(Number(h) || 1, 1);
     const calculatedRatio = Number((numW / numH).toFixed(2));
-    setFormData((prev) => ({
-      ...prev,
-      customRatioWidth: numW,
-      customRatioHeight: numH,
-      aspectRatio: calculatedRatio,
-    }));
+    setFormData((prev) => {
+      const currentAll = prev.deviceSettings || createDefaultDeviceSettings();
+      return {
+        ...prev,
+        customRatioWidth: numW,
+        customRatioHeight: numH,
+        aspectRatio: calculatedRatio,
+        deviceSettings: {
+          ...currentAll,
+          [previewDevice]: { ...(currentAll[previewDevice] || {}), aspectRatio: calculatedRatio },
+        },
+      };
+    });
   };
 
   // Mở modal tạo mới
@@ -318,10 +385,12 @@ export default function BannersTab({ token }) {
     setEditingId(null);
     setFormData({
       ...initialFormData,
+      deviceSettings: createDefaultDeviceSettings(),
       sortOrder: banners.length + 1,
     });
     setFormError(null);
-    setPreviewDevice('DESKTOP');
+    setPreviewDevice('desktop');
+    setShowFocalPointPicker(false);
     setIsCustomRatio(false);
     setIsModalOpen(true);
   };
@@ -330,9 +399,8 @@ export default function BannersTab({ token }) {
   const handleOpenEdit = (b) => {
     setModalMode('EDIT');
     setEditingId(b._id);
-    const zX = b.zoomX !== undefined ? Number(b.zoomX) : 100;
-    const zY = b.zoomY !== undefined ? Number(b.zoomY) : 100;
-    const isCustom = b.customRatioWidth > 0 && b.customRatioHeight > 0;
+    const normalizedDs = normalizeDeviceSettings(b);
+    const resolvedFp = resolveFocalPoint(b.focalPoint);
 
     setFormData({
       title: b.title || '',
@@ -342,10 +410,10 @@ export default function BannersTab({ token }) {
       linkUrl: b.linkUrl || '',
       secondaryLinkText: b.secondaryLinkText || '',
       secondaryLinkUrl: b.secondaryLinkUrl || '',
-      imageUrl: b.imageUrl || '',
+      imageUrl: b.imageUrl || b.mobileImageUrl || '',
       mobileImageUrl: b.mobileImageUrl || '',
       mediaType: b.mediaType || (b.videoUrl ? 'video' : 'image'),
-      videoUrl: b.videoUrl || '',
+      videoUrl: b.videoUrl || b.mobileVideoUrl || '',
       mobileVideoUrl: b.mobileVideoUrl || '',
       videoAutoplay: b.videoAutoplay !== false,
       videoMuted: b.videoMuted !== false,
@@ -360,57 +428,57 @@ export default function BannersTab({ token }) {
       overlay: Boolean(b.overlay),
       overlayOpacity: b.overlayOpacity !== undefined ? Number(b.overlayOpacity) : 30,
       isPureImage: Boolean(b.isPureImage),
-      aspectRatio: b.aspectRatio !== undefined ? Number(b.aspectRatio) : 2.63,
+      aspectRatio: b.aspectRatio || null,
       customRatioWidth: b.customRatioWidth || 1920,
       customRatioHeight: b.customRatioHeight || 800,
       heightSize: b.heightSize || 'LARGE',
       customHeight: b.customHeight || '',
-      zoomX: zX,
-      zoomY: zY,
+      zoomX: b.zoomX !== undefined ? Number(b.zoomX) : 100,
+      zoomY: b.zoomY !== undefined ? Number(b.zoomY) : 100,
       positionX: b.positionX !== undefined ? Number(b.positionX) : 0,
       positionY: b.positionY !== undefined ? Number(b.positionY) : 0,
-      focalPoint: b.focalPoint || 'center',
-      fitMode: b.fitMode || 'cover',
+      focalPoint: resolvedFp,
+      fitMode: b.fitMode || 'contain',
       bgStyle: b.bgStyle || 'blur',
-      lockAspectRatio: zX === zY,
+      lockAspectRatio: (normalizedDs.desktop?.zoomX ?? 100) === (normalizedDs.desktop?.zoomY ?? 100),
+      deviceSettings: normalizedDs,
     });
-    setIsCustomRatio(isCustom);
+    setIsCustomRatio(false);
     setFormError(null);
-    setPreviewDevice('DESKTOP');
+    setPreviewDevice('desktop');
+    setShowFocalPointPicker(false);
     setIsModalOpen(true);
   };
 
-  // Upload ảnh an toàn với instant preview và validation
-  const handleUpload = async (e, type = 'desktop') => {
+  // Upload 1 ảnh duy nhất cho mọi thiết bị (tự động căn vừa Mobile, Tablet, Laptop, Desktop)
+  const handleUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // 1. Kiểm tra định dạng
     const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/svg+xml'];
     if (!validTypes.includes(file.type) && !file.name.match(/\.(jpg|jpeg|png|webp|gif|avif|svg)$/i)) {
       alert('Định dạng không hỗ trợ! Vui lòng chọn ảnh định dạng JPG, PNG, WEBP, GIF hoặc AVIF.');
       return;
     }
 
-    // 2. Kiểm tra dung lượng (Max 10MB)
     if (file.size > 10 * 1024 * 1024) {
       alert('Ảnh có dung lượng quá lớn (vượt quá 10MB). Vui lòng chọn ảnh nhẹ hơn để tải trang nhanh nhất.');
       return;
     }
 
-    // 3. Instant local preview
     const localBlobUrl = URL.createObjectURL(file);
-    if (type === 'desktop') {
-      setFormData((prev) => ({ ...prev, imageUrl: localBlobUrl }));
-    } else {
-      setFormData((prev) => ({ ...prev, mobileImageUrl: localBlobUrl }));
-    }
+    setFormData((prev) => ({
+      ...prev,
+      imageUrl: localBlobUrl,
+      mobileImageUrl: '',
+      fitMode: 'contain',
+      aspectRatio: null,
+      deviceSettings: createDefaultDeviceSettings(),
+      focalPoint: { x: 50, y: 50 },
+    }));
 
-    // 4. Upload lên máy chủ
     try {
-      if (type === 'desktop') setUploadingDesktop(true);
-      else setUploadingMobile(true);
-
+      setUploadingDesktop(true);
       const uploadData = new FormData();
       uploadData.append('image', file);
 
@@ -423,13 +491,12 @@ export default function BannersTab({ token }) {
       const uploadedUrl = data.imageUrl || data.url || data.data?.imageUrl || data.data?.url;
 
       if (data.success && uploadedUrl) {
-        if (type === 'desktop') {
-          setFormData((prev) => ({ ...prev, imageUrl: uploadedUrl }));
-          showToast('Đã tải ảnh Desktop lên máy chủ thành công!');
-        } else {
-          setFormData((prev) => ({ ...prev, mobileImageUrl: uploadedUrl }));
-          showToast('Đã tải ảnh Mobile lên máy chủ thành công!');
-        }
+        setFormData((prev) => ({
+          ...prev,
+          imageUrl: uploadedUrl,
+          mobileImageUrl: '',
+        }));
+        showToast('Đã tải ảnh lên thành công! Hệ thống tự động căn vừa trên mọi thiết bị.');
       } else {
         alert(data.message || 'Lỗi tải ảnh lên máy chủ, vui lòng thử lại.');
       }
@@ -437,18 +504,13 @@ export default function BannersTab({ token }) {
       console.error('Lỗi upload banner:', err);
       alert('Không thể kết nối đến máy chủ khi tải ảnh.');
     } finally {
-      if (type === 'desktop') {
-        setUploadingDesktop(false);
-        if (desktopInputRef.current) desktopInputRef.current.value = '';
-      } else {
-        setUploadingMobile(false);
-        if (mobileInputRef.current) mobileInputRef.current.value = '';
-      }
+      setUploadingDesktop(false);
+      if (desktopInputRef.current) desktopInputRef.current.value = '';
     }
   };
 
-  // Upload video cho banner (MP4, WEBM, MOV tối đa 60MB)
-  const handleVideoUpload = async (e, type = 'desktop') => {
+  // Upload 1 video duy nhất cho mọi thiết bị (MP4, WEBM, MOV tối đa 60MB)
+  const handleVideoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -458,13 +520,13 @@ export default function BannersTab({ token }) {
     }
 
     const localBlobUrl = URL.createObjectURL(file);
-    if (type === 'desktop') {
-      setFormData((prev) => ({ ...prev, mediaType: 'video', videoUrl: localBlobUrl }));
-      setUploadingDesktopVideo(true);
-    } else {
-      setFormData((prev) => ({ ...prev, mobileVideoUrl: localBlobUrl }));
-      setUploadingMobileVideo(true);
-    }
+    setFormData((prev) => ({
+      ...prev,
+      mediaType: 'video',
+      videoUrl: localBlobUrl,
+      mobileVideoUrl: '',
+    }));
+    setUploadingDesktopVideo(true);
 
     try {
       const uploadData = new FormData();
@@ -479,13 +541,13 @@ export default function BannersTab({ token }) {
       const uploadedUrl = data.videoUrl || data.url || data.imageUrl || data.data?.videoUrl || data.data?.url;
 
       if (data.success && uploadedUrl) {
-        if (type === 'desktop') {
-          setFormData((prev) => ({ ...prev, mediaType: 'video', videoUrl: uploadedUrl }));
-          showToast('Đã tải video Desktop lên máy chủ thành công!');
-        } else {
-          setFormData((prev) => ({ ...prev, mobileVideoUrl: uploadedUrl }));
-          showToast('Đã tải video Mobile lên máy chủ thành công!');
-        }
+        setFormData((prev) => ({
+          ...prev,
+          mediaType: 'video',
+          videoUrl: uploadedUrl,
+          mobileVideoUrl: '',
+        }));
+        showToast('Đã tải video lên thành công!');
       } else {
         alert(data.message || 'Lỗi tải video lên máy chủ, vui lòng thử lại.');
       }
@@ -493,13 +555,8 @@ export default function BannersTab({ token }) {
       console.error('Lỗi upload video:', err);
       alert('Không thể kết nối đến máy chủ khi tải video.');
     } finally {
-      if (type === 'desktop') {
-        setUploadingDesktopVideo(false);
-        if (desktopVideoInputRef.current) desktopVideoInputRef.current.value = '';
-      } else {
-        setUploadingMobileVideo(false);
-        if (mobileVideoInputRef.current) mobileVideoInputRef.current.value = '';
-      }
+      setUploadingDesktopVideo(false);
+      if (desktopVideoInputRef.current) desktopVideoInputRef.current.value = '';
     }
   };
 
@@ -521,7 +578,7 @@ export default function BannersTab({ token }) {
       }
     } else {
       if (!formData.imageUrl.trim()) {
-        setFormError('Vui lòng tải lên ảnh Desktop cho banner');
+        setFormError('Vui lòng tải lên ảnh cho banner');
         return;
       }
     }
@@ -530,8 +587,19 @@ export default function BannersTab({ token }) {
       setSubmitting(true);
       setFormError(null);
 
+      const currentDs = formData.deviceSettings || createDefaultDeviceSettings();
+      const desktopDs = currentDs.desktop || {};
       const payload = {
         ...formData,
+        // Đồng bộ 1 ảnh/video chung nếu admin đã upload ảnh chung
+        mobileImageUrl: formData.mobileImageUrl || '',
+        mobileVideoUrl: formData.mobileVideoUrl || '',
+        // Giữ đồng bộ các trường top-level từ desktop để tương thích ngược
+        aspectRatio: desktopDs.aspectRatio ?? formData.aspectRatio ?? null,
+        zoomX: desktopDs.zoomX ?? formData.zoomX ?? 100,
+        zoomY: desktopDs.zoomY ?? formData.zoomY ?? 100,
+        positionX: desktopDs.positionX ?? formData.positionX ?? 0,
+        positionY: desktopDs.positionY ?? formData.positionY ?? 0,
         // Nếu là banner ảnh thuần mà chưa có tiêu đề thì gán tiêu đề mặc định
         title: formData.title.trim() || 'Banner Ảnh Thuần',
         startDate: formData.startDate ? new Date(formData.startDate) : null,
@@ -604,13 +672,8 @@ export default function BannersTab({ token }) {
     }
   };
 
-  // Simulation device widths
-  const deviceConfig = {
-    DESKTOP: { label: 'Desktop', widthLabel: 'Khung rộng 1920px (Desktop / Màn hình lớn)', containerStyle: { width: '100%' } },
-    LAPTOP: { label: 'Laptop', widthLabel: 'Khung rộng 1366px (Laptop chuẩn)', containerStyle: { width: '92%', margin: '0 auto' } },
-    TABLET: { label: 'Tablet', widthLabel: 'Khung rộng 768px (iPad / Máy tính bảng)', containerStyle: { width: '75%', margin: '0 auto' } },
-    MOBILE: { label: 'Mobile', widthLabel: 'Khung rộng 375px (Điện thoại thông minh)', containerStyle: { width: '380px', maxWidth: '100%', margin: '0 auto' } },
-  };
+  // Simulation device widths using BANNER_BREAKPOINTS
+  const deviceConfig = BANNER_BREAKPOINTS;
 
   return (
     <div className="space-y-6">
@@ -669,9 +732,11 @@ export default function BannersTab({ token }) {
               <div className="relative h-48 bg-[#1E120D] overflow-hidden">
                 <BannerDisplay
                   banner={b}
+                  device="DESKTOP"
                   isInteractive={false}
                   isLivePreview={true}
                   aspectRatioOverride={2.63}
+                  heightClassOverride="h-full w-full"
                   showDragHint={false}
                 />
 
@@ -708,24 +773,15 @@ export default function BannersTab({ token }) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                  <span className="bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded font-medium">
+                    ✨ Tự động mọi thiết bị
+                  </span>
                   <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded font-mono">
-                    Tỷ lệ: {Number(b.aspectRatio || 2.63).toFixed(2)}:1
+                    Tỷ lệ: {b.aspectRatio ? `${Number(b.aspectRatio).toFixed(2)}:1` : 'Tự động'}
                   </span>
                   <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded">
-                    Fit: {b.fitMode || 'cover'}
+                    Fit: {b.fitMode || 'contain'}
                   </span>
-                  <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded font-mono">
-                    Zoom: {b.zoomX || 100}%
-                  </span>
-                  {b.mobileImageUrl ? (
-                    <span className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-medium">
-                      📱 Có ảnh Mobile
-                    </span>
-                  ) : (
-                    <span className="bg-amber-50 text-amber-700 px-2 py-0.5 rounded font-medium">
-                      🖥️ Dùng ảnh Desktop
-                    </span>
-                  )}
                   {b.overlay && (
                     <span className="bg-purple-50 text-purple-700 px-2 py-0.5 rounded font-medium">
                       Overlay: {b.overlayOpacity ?? 30}%
@@ -942,16 +998,16 @@ export default function BannersTab({ token }) {
                     )}
                   </div>
 
-                  {/* 2. HÌNH ẢNH / VIDEO BANNER (DESKTOP & MOBILE) */}
+                  {/* 2. HÌNH ẢNH / VIDEO BANNER (1 LẦN ĐĂNG DÙNG CHO MỌI THIẾT BỊ) */}
                   <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs space-y-4">
                     <div className="flex items-center justify-between border-b pb-2.5">
                       <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
                         <span className="w-5 h-5 rounded-full bg-red-100 text-[#8B1E21] flex items-center justify-center text-[11px]">2</span>
-                        <span>Hình Ảnh / Video Banner (Desktop & Mobile)</span>
+                        <span>Hình Ảnh / Video Banner (Tự Động Mọi Thiết Bị)</span>
                       </h4>
                       {naturalImageDimensions.width > 0 && formData.mediaType !== 'video' && (
                         <span className="text-[11px] font-mono text-gray-500">
-                          {naturalImageDimensions.width} × {naturalImageDimensions.height}px
+                          {naturalImageDimensions.width} × {naturalImageDimensions.height}px ({naturalImageDimensions.ratio}:1)
                         </span>
                       )}
                     </div>
@@ -980,280 +1036,147 @@ export default function BannersTab({ token }) {
                         }`}
                       >
                         <Video size={15} />
-                        <span>🎬 Video Nền (MP4 / WebM / YouTube)</span>
+                        <span>Video Nền (MP4 / WebM / YouTube)</span>
                       </button>
                     </div>
 
-                    {/* CẢNH BÁO TỶ LỆ KHÔNG PHÙ HỢP NẾU DÙNG ẢNH */}
-                    {formData.mediaType !== 'video' && ratioMismatchWarning && (
-                      <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-                        <div>
-                          <span>{ratioMismatchWarning}</span>
-                          <button
-                            type="button"
-                            onClick={handleAutoSmartFit}
-                            className="block mt-1 font-bold text-[#8B1E21] underline hover:no-underline"
-                          >
-                            Bấm vào đây để tự động khớp khung theo ảnh gốc
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* GIAO DIỆN KHI CHỌN HÌNH ẢNH */}
+                    {/* GIAO DIỆN KHI CHỌN HÌNH ẢNH: CHỈ 1 UPLOAD DUY NHẤT */}
                     {formData.mediaType !== 'video' ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        {/* Thẻ Upload Ảnh Desktop */}
+                      <div className="space-y-3">
+                        <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start gap-2">
+                          <Sparkles className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+                          <span>
+                            <strong>Chỉ cần đăng 1 ảnh duy nhất:</strong> Hệ thống tự động căn kích thước & tỉ lệ hiển thị sắc nét, không bị cắt hay méo hình trên cả Điện thoại, Tablet, Laptop và Desktop.
+                          </span>
+                        </div>
+
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between">
                             <label className="text-xs font-semibold text-gray-700">
-                              Ảnh Desktop *
+                              Ảnh Banner *
                             </label>
-                            <span className="text-[10px] text-gray-400">Khuyên dùng 1920×800px</span>
+                            <span className="text-[10.5px] text-gray-400">Hỗ trợ JPG, PNG, WEBP, AVIF (Tối đa 10MB)</span>
                           </div>
 
                           <input
                             type="file"
                             ref={desktopInputRef}
-                            onChange={(e) => handleUpload(e, 'desktop')}
+                            onChange={handleUpload}
                             accept="image/*"
                             className="hidden"
                           />
 
                           <div
                             onClick={() => desktopInputRef.current?.click()}
-                            className={`relative border-2 border-dashed rounded-xl p-3 text-center cursor-pointer transition-all flex flex-col items-center justify-center min-h-[120px] overflow-hidden ${
+                            className={`relative border-2 border-dashed rounded-xl p-4 text-center cursor-pointer transition-all flex flex-col items-center justify-center min-h-[140px] overflow-hidden ${
                               formData.imageUrl
                                 ? 'border-emerald-300 bg-emerald-50/20 hover:border-emerald-400'
                                 : 'border-gray-300 hover:border-gray-400 hover:bg-gray-50'
                             }`}
                           >
                             {uploadingDesktop ? (
-                              <div className="flex flex-col items-center gap-1">
-                                <Loader2 className="w-6 h-6 text-[#8B1E21] animate-spin" />
-                                <span className="text-[11px] text-gray-500">Đang nạp ảnh...</span>
+                              <div className="flex flex-col items-center gap-1.5">
+                                <Loader2 className="w-7 h-7 text-[#8B1E21] animate-spin" />
+                                <span className="text-xs text-gray-500">Đang tải ảnh lên...</span>
                               </div>
                             ) : formData.imageUrl ? (
-                              <div className="space-y-1.5 w-full">
-                                <div className="h-16 w-full rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center border border-gray-200">
+                              <div className="space-y-2 w-full">
+                                <div className="h-24 w-full rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center border border-gray-200">
                                   <img
                                     src={formData.imageUrl}
-                                    alt="Desktop Preview"
-                                    className="h-full w-full object-cover"
+                                    alt="Banner Preview"
+                                    className="h-full w-full object-contain"
                                   />
+                                </div>
+                                <div className="text-xs font-semibold text-emerald-700 flex items-center justify-center gap-1">
+                                  <Check className="w-4 h-4" />
+                                  <span>Nhấp để thay ảnh khác (Dùng chung mọi thiết bị)</span>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="space-y-1.5 text-gray-500">
+                                <UploadCloud className="w-8 h-8 mx-auto text-gray-400" />
+                                <div className="text-xs font-semibold">Bấm để chọn ảnh tải lên</div>
+                                <div className="text-[11px] text-gray-400">Tự động căn vừa mọi màn hình điện thoại & máy tính</div>
+                              </div>
+                            )}
+                          </div>
+
+                          {formData.mobileImageUrl && (
+                            <div className="flex items-center justify-between p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-[11px] text-blue-800">
+                              <span>Banner này trước đây có lưu kèm ảnh Mobile riêng.</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormData((prev) => ({ ...prev, mobileImageUrl: '' }));
+                                  showToast('Đã đồng bộ dùng chung 1 ảnh duy nhất cho mọi thiết bị!');
+                                }}
+                                className="font-bold text-[#8B1E21] underline hover:no-underline ml-2 shrink-0"
+                              >
+                                Dùng 1 ảnh chung
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      /* GIAO DIỆN KHI CHỌN VIDEO NỀN: 1 VIDEO DUY NHẤT */
+                      <div className="space-y-4 pt-1">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <label className="text-xs font-semibold text-gray-700">Video Banner *</label>
+                            <span className="text-[10px] text-gray-400">MP4, WEBM, MOV (Tối đa 60MB)</span>
+                          </div>
+
+                          <input
+                            type="file"
+                            ref={desktopVideoInputRef}
+                            onChange={handleVideoUpload}
+                            accept="video/mp4,video/webm,video/quicktime,video/*"
+                            className="hidden"
+                          />
+
+                          <div
+                            onClick={() => desktopVideoInputRef.current?.click()}
+                            className={`relative border-2 border-dashed rounded-xl p-3 text-center cursor-pointer transition-all flex flex-col items-center justify-center min-h-[120px] overflow-hidden ${
+                              formData.videoUrl
+                                ? 'border-emerald-300 bg-emerald-50/20 hover:border-emerald-400'
+                                : 'border-gray-300 hover:border-gray-400 hover:bg-gray-50'
+                            }`}
+                          >
+                            {uploadingDesktopVideo ? (
+                              <div className="flex flex-col items-center gap-1">
+                                <Loader2 className="w-6 h-6 text-[#8B1E21] animate-spin" />
+                                <span className="text-[11px] text-gray-500">Đang nạp video...</span>
+                              </div>
+                            ) : formData.videoUrl ? (
+                              <div className="space-y-1.5 w-full">
+                                <div className="h-20 w-full rounded-lg overflow-hidden bg-black flex items-center justify-center border border-gray-200 relative">
+                                  <video src={formData.videoUrl} className="h-full w-full object-contain" muted />
+                                  <Play className="w-6 h-6 text-white absolute inset-auto drop-shadow-md" />
                                 </div>
                                 <div className="text-[11px] font-semibold text-emerald-700 flex items-center justify-center gap-1">
                                   <Check className="w-3.5 h-3.5" />
-                                  <span>Nhấp để thay ảnh Desktop</span>
+                                  <span>Đã có video · Bấm để đổi file</span>
                                 </div>
                               </div>
                             ) : (
                               <div className="space-y-1 text-gray-500">
                                 <UploadCloud className="w-6 h-6 mx-auto text-gray-400" />
-                                <div className="text-xs font-semibold">Tải lên ảnh Desktop</div>
-                                <div className="text-[10px] text-gray-400">JPG, PNG, WEBP (Tối đa 10MB)</div>
+                                <div className="text-xs font-semibold">Tải lên Video Banner</div>
+                                <div className="text-[10px] text-gray-400">Hỗ trợ MP4, WebM, MOV · Tự động co giãn mọi thiết bị</div>
                               </div>
                             )}
                           </div>
-                        </div>
 
-                        {/* Thẻ Upload Ảnh Mobile */}
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <label className="text-xs font-semibold text-gray-700">
-                              Ảnh Mobile (Tùy chọn)
-                            </label>
-                            <span className="text-[10px] text-gray-400">Khuyên dùng 800×1000px</span>
-                          </div>
-
-                          <input
-                            type="file"
-                            ref={mobileInputRef}
-                            onChange={(e) => handleUpload(e, 'mobile')}
-                            accept="image/*"
-                            className="hidden"
-                          />
-
-                          <div
-                            onClick={() => mobileInputRef.current?.click()}
-                            className={`relative border-2 border-dashed rounded-xl p-3 text-center cursor-pointer transition-all flex flex-col items-center justify-center min-h-[120px] overflow-hidden ${
-                              formData.mobileImageUrl
-                                ? 'border-blue-300 bg-blue-50/20 hover:border-blue-400'
-                                : 'border-gray-300 hover:border-gray-400 hover:bg-gray-50'
-                            }`}
-                          >
-                            {uploadingMobile ? (
-                              <div className="flex flex-col items-center gap-1">
-                                <Loader2 className="w-6 h-6 text-blue-600 animate-spin" />
-                                <span className="text-[11px] text-gray-500">Đang nạp ảnh...</span>
-                              </div>
-                            ) : formData.mobileImageUrl ? (
-                              <div className="space-y-1.5 w-full">
-                                <div className="h-16 w-full rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center border border-gray-200">
-                                  <img
-                                    src={formData.mobileImageUrl}
-                                    alt="Mobile Preview"
-                                    className="h-full w-full object-cover"
-                                  />
-                                </div>
-                                <div className="flex items-center justify-center gap-2">
-                                  <span className="text-[11px] font-semibold text-blue-700">
-                                    Đổi ảnh Mobile
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setFormData((prev) => ({ ...prev, mobileImageUrl: '' }));
-                                      showToast('Đã xóa ảnh Mobile riêng, tự động dùng ảnh Desktop cho Mobile!');
-                                    }}
-                                    className="text-[10.5px] text-rose-600 hover:underline"
-                                  >
-                                    (Xóa)
-                                  </button>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="space-y-1 text-gray-500">
-                                <Smartphone className="w-6 h-6 mx-auto text-gray-400" />
-                                <div className="text-xs font-semibold">Tải lên ảnh Mobile riêng</div>
-                                <div className="text-[10px] text-gray-400">Nếu không có sẽ dùng ảnh Desktop</div>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      /* GIAO DIỆN KHI CHỌN VIDEO NỀN */
-                      <div className="space-y-4 pt-1">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          {/* Upload Video Desktop */}
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between">
-                              <label className="text-xs font-semibold text-gray-700">Video Desktop *</label>
-                              <span className="text-[10px] text-gray-400">MP4, WEBM, MOV (Tối đa 60MB)</span>
-                            </div>
-
+                          <div className="pt-1">
                             <input
-                              type="file"
-                              ref={desktopVideoInputRef}
-                              onChange={(e) => handleVideoUpload(e, 'desktop')}
-                              accept="video/mp4,video/webm,video/quicktime,video/*"
-                              className="hidden"
+                              type="text"
+                              value={formData.videoUrl}
+                              onChange={(e) => setFormData({ ...formData, videoUrl: e.target.value, mobileVideoUrl: '' })}
+                              placeholder="Hoặc dán URL file MP4 / link YouTube..."
+                              className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg focus:outline-none focus:border-[#8B1E21] bg-white font-mono"
                             />
-
-                            <div
-                              onClick={() => desktopVideoInputRef.current?.click()}
-                              className={`relative border-2 border-dashed rounded-xl p-3 text-center cursor-pointer transition-all flex flex-col items-center justify-center min-h-[120px] overflow-hidden ${
-                                formData.videoUrl
-                                  ? 'border-emerald-300 bg-emerald-50/20 hover:border-emerald-400'
-                                  : 'border-gray-300 hover:border-gray-400 hover:bg-gray-50'
-                              }`}
-                            >
-                              {uploadingDesktopVideo ? (
-                                <div className="flex flex-col items-center gap-1">
-                                  <Loader2 className="w-6 h-6 text-[#8B1E21] animate-spin" />
-                                  <span className="text-[11px] text-gray-500">Đang nạp video...</span>
-                                </div>
-                              ) : formData.videoUrl ? (
-                                <div className="space-y-1.5 w-full">
-                                  <div className="h-16 w-full rounded-lg overflow-hidden bg-black flex items-center justify-center border border-gray-200 relative">
-                                    <video src={formData.videoUrl} className="h-full w-full object-cover" muted />
-                                    <Play className="w-6 h-6 text-white absolute inset-auto drop-shadow-md" />
-                                  </div>
-                                  <div className="text-[11px] font-semibold text-emerald-700 flex items-center justify-center gap-1">
-                                    <Check className="w-3.5 h-3.5" />
-                                    <span>Đã có video · Bấm để đổi file</span>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="space-y-1 text-gray-500">
-                                  <UploadCloud className="w-6 h-6 mx-auto text-gray-400" />
-                                  <div className="text-xs font-semibold">Tải lên video Desktop</div>
-                                  <div className="text-[10px] text-gray-400">Hỗ trợ MP4, WebM, MOV</div>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Hoặc dán URL video / YouTube */}
-                            <div className="pt-1">
-                              <input
-                                type="text"
-                                value={formData.videoUrl}
-                                onChange={(e) => setFormData({ ...formData, videoUrl: e.target.value })}
-                                placeholder="Hoặc dán URL file MP4 / link YouTube..."
-                                className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg focus:outline-none focus:border-[#8B1E21] bg-white font-mono"
-                              />
-                            </div>
-                          </div>
-
-                          {/* Video Mobile */}
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between">
-                              <label className="text-xs font-semibold text-gray-700">Video Mobile (Tùy chọn)</label>
-                              <span className="text-[10px] text-gray-400">Khuyên dùng tỷ lệ 9:16</span>
-                            </div>
-
-                            <input
-                              type="file"
-                              ref={mobileVideoInputRef}
-                              onChange={(e) => handleVideoUpload(e, 'mobile')}
-                              accept="video/mp4,video/webm,video/quicktime,video/*"
-                              className="hidden"
-                            />
-
-                            <div
-                              onClick={() => mobileVideoInputRef.current?.click()}
-                              className={`relative border-2 border-dashed rounded-xl p-3 text-center cursor-pointer transition-all flex flex-col items-center justify-center min-h-[120px] overflow-hidden ${
-                                formData.mobileVideoUrl
-                                  ? 'border-blue-300 bg-blue-50/20 hover:border-blue-400'
-                                  : 'border-gray-300 hover:border-gray-400 hover:bg-gray-50'
-                              }`}
-                            >
-                              {uploadingMobileVideo ? (
-                                <div className="flex flex-col items-center gap-1">
-                                  <Loader2 className="w-6 h-6 text-blue-600 animate-spin" />
-                                  <span className="text-[11px] text-gray-500">Đang nạp video...</span>
-                                </div>
-                              ) : formData.mobileVideoUrl ? (
-                                <div className="space-y-1.5 w-full">
-                                  <div className="h-16 w-full rounded-lg overflow-hidden bg-black flex items-center justify-center border border-gray-200 relative">
-                                    <video src={formData.mobileVideoUrl} className="h-full w-full object-cover" muted />
-                                    <Play className="w-6 h-6 text-white absolute inset-auto drop-shadow-md" />
-                                  </div>
-                                  <div className="flex items-center justify-center gap-2">
-                                    <span className="text-[11px] font-semibold text-blue-700">Đổi video Mobile</span>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setFormData((prev) => ({ ...prev, mobileVideoUrl: '' }));
-                                      }}
-                                      className="text-[10.5px] text-rose-600 hover:underline"
-                                    >
-                                      (Xóa)
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="space-y-1 text-gray-500">
-                                  <Smartphone className="w-6 h-6 mx-auto text-gray-400" />
-                                  <div className="text-xs font-semibold">Tải lên video Mobile riêng</div>
-                                  <div className="text-[10px] text-gray-400">Nếu không có sẽ dùng video Desktop</div>
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="pt-1">
-                              <input
-                                type="text"
-                                value={formData.mobileVideoUrl}
-                                onChange={(e) => setFormData({ ...formData, mobileVideoUrl: e.target.value })}
-                                placeholder="Hoặc dán URL video Mobile..."
-                                className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg focus:outline-none focus:border-[#8B1E21] bg-white font-mono"
-                              />
-                            </div>
                           </div>
                         </div>
 
@@ -1261,7 +1184,7 @@ export default function BannersTab({ token }) {
                         <div className="p-3 bg-gray-50 rounded-xl border border-gray-200 space-y-2">
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-bold text-gray-800">Ảnh Bìa Đại Diện (Poster)</span>
-                            <span className="text-[10.5px] text-gray-500">Hiển thị trước khi video chạy hoặc nếu mạng chậm</span>
+                            <span className="text-[10.5px] text-gray-500">Hiển thị trước khi video chạy</span>
                           </div>
                           <div className="flex items-center gap-3">
                             <input
@@ -1270,6 +1193,13 @@ export default function BannersTab({ token }) {
                               onChange={(e) => setFormData({ ...formData, imageUrl: e.target.value })}
                               placeholder="Dán link ảnh bìa đại diện (Poster URL)..."
                               className="flex-1 px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg focus:outline-none focus:border-[#8B1E21] bg-white"
+                            />
+                            <input
+                              type="file"
+                              ref={desktopInputRef}
+                              onChange={handleUpload}
+                              accept="image/*"
+                              className="hidden"
                             />
                             <button
                               type="button"
@@ -1318,47 +1248,54 @@ export default function BannersTab({ token }) {
                     )}
                   </div>
 
-                  {/* 3. TỶ LỆ & CHIỀU CAO KHUNG BANNER (Requirement 8, 9) */}
+                  {/* 3. TỶ LỆ & CHIỀU CAO KHUNG BANNER (TỰ ĐỘNG THEO THIẾT BỊ) */}
                   <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs space-y-4">
                     <div className="flex items-center justify-between border-b pb-2.5">
                       <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
                         <span className="w-5 h-5 rounded-full bg-red-100 text-[#8B1E21] flex items-center justify-center text-[11px]">3</span>
-                        <span>Tỷ Lệ & Chiều Cao Banner</span>
+                        <span>Tỷ Lệ Khung ({deviceConfig[previewDevice].label}) & Chiều Cao</span>
                       </h4>
                       <span className="text-xs font-mono font-bold text-[#8B1E21]">
-                        {Number(formData.aspectRatio).toFixed(2)}:1
+                        {activeDeviceSettings.aspectRatio
+                          ? `${Number(activeDeviceSettings.aspectRatio).toFixed(2)}:1`
+                          : 'Tự động'}
                       </span>
                     </div>
 
-                    {/* Presets Tỷ lệ Banner */}
+                    {/* Presets Tỷ lệ Banner cho thiết bị đang chọn */}
                     <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-gray-700">
-                        Chọn tỷ lệ khung hình chuẩn
-                      </label>
+                      <div className="flex items-center justify-between">
+                        <label className="block text-xs font-semibold text-gray-700">
+                          Tỉ lệ khung hình trên <strong>{deviceConfig[previewDevice].label}</strong>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleAutoSmartFit}
+                          className="text-[11px] font-bold text-emerald-700 hover:underline"
+                        >
+                          Đặt tất cả về Tự động
+                        </button>
+                      </div>
                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                         {[
-                          { id: 1.78, label: '16:9', desc: 'Chuẩn Video' },
-                          { id: 2.33, label: '21:9', desc: 'Rộng Cinema' },
-                          { id: 2.63, label: '2.63:1', desc: 'Chuẩn Thăng Long' },
-                          { id: 3.5, label: '3.5:1', desc: 'Siêu Rộng' },
-                          { id: 'custom', label: 'Tùy Chỉnh', desc: 'Nhập W × H' },
+                          { id: null, label: 'Tự động', desc: 'Khớp theo ảnh' },
+                          { id: 1.33, label: '4:3', desc: 'Chuẩn Mobile' },
+                          { id: 1.78, label: '16:9', desc: 'Chuẩn HD' },
+                          { id: 2.29, label: '16:7', desc: 'Laptop / Web' },
+                          { id: 2.63, label: '21:8', desc: 'Desktop rộng' },
                         ].map((r) => {
+                          const curRatio = activeDeviceSettings.aspectRatio;
                           const isSelected =
-                            r.id === 'custom'
-                              ? isCustomRatio
-                              : !isCustomRatio && Math.abs(formData.aspectRatio - r.id) < 0.05;
+                            r.id === null
+                              ? !isCustomRatio && (!curRatio || Number(curRatio) <= 0)
+                              : !isCustomRatio && curRatio && Math.abs(Number(curRatio) - r.id) < 0.05;
                           return (
                             <button
                               key={r.label}
                               type="button"
                               onClick={() => {
-                                if (r.id === 'custom') {
-                                  setIsCustomRatio(true);
-                                  handleCustomRatioChange(formData.customRatioWidth || 1920, formData.customRatioHeight || 800);
-                                } else {
-                                  setIsCustomRatio(false);
-                                  setFormData((prev) => ({ ...prev, aspectRatio: r.id }));
-                                }
+                                setIsCustomRatio(false);
+                                updateCurrentDeviceSetting({ aspectRatio: r.id });
                               }}
                               className={`p-2 rounded-xl border text-center transition-all ${
                                 isSelected
@@ -1373,38 +1310,30 @@ export default function BannersTab({ token }) {
                         })}
                       </div>
 
-                      {/* Khung nhập Tùy Chỉnh Tỷ Lệ (Requirement 8: Nhập Width x Height tự tính) */}
-                      {isCustomRatio && (
-                        <div className="p-3 bg-red-50/50 border border-red-200 rounded-xl space-y-2 mt-2">
-                          <div className="text-[11px] font-bold text-gray-800">
-                            Nhập kích thước khung mong muốn (Hệ thống tự tính tỷ lệ):
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              min="100"
-                              max="4000"
-                              value={formData.customRatioWidth}
-                              onChange={(e) => handleCustomRatioChange(e.target.value, formData.customRatioHeight)}
-                              placeholder="Chiều rộng (1920)"
-                              className="w-1/2 px-3 py-1.5 text-xs border border-gray-300 rounded-lg focus:outline-none focus:border-[#8B1E21] bg-white font-mono"
-                            />
-                            <span className="text-gray-400 font-bold">×</span>
-                            <input
-                              type="number"
-                              min="100"
-                              max="4000"
-                              value={formData.customRatioHeight}
-                              onChange={(e) => handleCustomRatioChange(formData.customRatioWidth, e.target.value)}
-                              placeholder="Chiều cao (800)"
-                              className="w-1/2 px-3 py-1.5 text-xs border border-gray-300 rounded-lg focus:outline-none focus:border-[#8B1E21] bg-white font-mono"
-                            />
-                          </div>
-                          <div className="text-[10.5px] text-gray-500">
-                            Tỷ lệ tương đương: <strong>{Number(formData.aspectRatio).toFixed(2)}:1</strong>
-                          </div>
-                        </div>
-                      )}
+                      <div className="pt-1 flex items-center gap-3">
+                        <span className="text-[11px] text-gray-500 shrink-0">Tinh chỉnh tỉ lệ:</span>
+                        <input
+                          type="range"
+                          min="0.85"
+                          max="3.5"
+                          step="0.05"
+                          value={
+                            activeDeviceSettings.aspectRatio ||
+                            naturalImageDimensions.ratio ||
+                            deviceConfig[previewDevice].defaultRatio
+                          }
+                          onChange={(e) => {
+                            setIsCustomRatio(false);
+                            updateCurrentDeviceSetting({ aspectRatio: Number(e.target.value) });
+                          }}
+                          className="w-full accent-[#8B1E21]"
+                        />
+                        <span className="text-[11px] font-mono font-bold text-gray-700 w-12 text-right">
+                          {activeDeviceSettings.aspectRatio
+                            ? `${Number(activeDeviceSettings.aspectRatio).toFixed(2)}`
+                            : 'Auto'}
+                        </span>
+                      </div>
                     </div>
 
                     {/* Chiều cao Banner trên trang chủ (Requirement 9) */}
@@ -1638,22 +1567,22 @@ export default function BannersTab({ token }) {
                 </div>
 
                 {/* ====================================================
-                    CỘT PHẢI (COL 7-12): LIVE PREVIEW & INTERACTIVE CROP
+                    CỘT PHẢI (COL 7-12): DEVICE FRAME PREVIEW & CĂN CHỈNH
                    ==================================================== */}
                 <div className="lg:col-span-6 space-y-5">
-                  {/* THANH ĐIỀU HƯỚNG PREVIEW THEO THIẾT BỊ (Requirement 6, 7) */}
+                  {/* THANH ĐIỀU HƯỚNG PREVIEW 4 THIẾT BỊ THỰC TẾ */}
                   <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs space-y-2.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
                         <Eye className="w-4 h-4 text-[#8B1E21]" />
                         <span>Xem trước theo thiết bị:</span>
                       </div>
                       <div className="flex items-center gap-1">
                         {[
-                          { id: 'DESKTOP', icon: Monitor, label: 'Desktop' },
-                          { id: 'LAPTOP', icon: Laptop, label: 'Laptop' },
-                          { id: 'TABLET', icon: Tablet, label: 'Tablet' },
-                          { id: 'MOBILE', icon: Smartphone, label: 'Mobile' },
+                          { id: 'desktop', icon: Monitor, label: 'Desktop' },
+                          { id: 'laptop', icon: Laptop, label: 'Laptop' },
+                          { id: 'tablet', icon: Tablet, label: 'Tablet' },
+                          { id: 'mobile', icon: Smartphone, label: 'Mobile' },
                         ].map((dev) => {
                           const IconComp = dev.icon;
                           const isSelected = previewDevice === dev.id;
@@ -1662,7 +1591,7 @@ export default function BannersTab({ token }) {
                               key={dev.id}
                               type="button"
                               onClick={() => setPreviewDevice(dev.id)}
-                              className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
                                 isSelected
                                   ? 'bg-[#8B1E21] text-white shadow-xs'
                                   : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
@@ -1677,101 +1606,107 @@ export default function BannersTab({ token }) {
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] text-gray-500 pt-1 border-t border-gray-100">
-                      <span>{deviceConfig[previewDevice].widthLabel}</span>
-                      {previewDevice === 'MOBILE' && (
-                        <span className="font-semibold text-blue-600">
-                          {formData.mobileImageUrl ? '● Ảnh Mobile riêng' : '○ Tự động dùng ảnh Desktop'}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* KHUNG LIVE PREVIEW THỰC TẾ & DRAG INTERACTION (Requirement 2, 3, 21) */}
-                  <div className="p-3 bg-slate-900/90 border border-slate-700 rounded-2xl overflow-hidden flex flex-col items-center justify-center min-h-[300px] shadow-xl relative">
-                    {/* Thước tỷ lệ hiển thị */}
-                    <div style={deviceConfig[previewDevice].containerStyle} className="transition-all duration-300 w-full">
-                      <div className="rounded-xl overflow-hidden shadow-2xl border border-white/10 relative">
-                        {/* DÙNG CHUNG BANNERDISPLAY CHUẨN 100% TRANG CHỦ */}
-                        <BannerDisplay
-                          banner={formData}
-                          device={previewDevice}
-                          isInteractive={true}
-                          onPositionChange={({ positionX, positionY }) => {
-                            setFormData((prev) => ({ ...prev, positionX, positionY }));
-                          }}
-                          onZoomChange={(delta) => handleZoomStep(delta)}
-                          isLivePreview={true}
-                          aspectRatioOverride={Number(formData.aspectRatio) || 2.63}
-                          showDragHint={true}
-                        />
-
-                        {/* Thanh công cụ nổi trực tiếp trên góc ảnh Preview */}
-                        <div className="absolute top-3 right-3 z-30 flex items-center gap-1 bg-black/75 backdrop-blur-md px-2.5 py-1.5 rounded-xl border border-white/20 text-white shadow-2xl">
-                          <button
-                            type="button"
-                            onClick={() => handleZoomStep(-5)}
-                            className="p-1 hover:bg-white/20 rounded transition-colors text-white"
-                            title="Thu nhỏ (-5%)"
-                          >
-                            <ZoomOut className="w-3.5 h-3.5" />
-                          </button>
-                          <span className="text-[11px] font-mono font-bold px-1.5 text-amber-300">
-                            {formData.zoomX}%
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleZoomStep(5)}
-                            className="p-1 hover:bg-white/20 rounded transition-colors text-white"
-                            title="Phóng to (+5%)"
-                          >
-                            <ZoomIn className="w-3.5 h-3.5" />
-                          </button>
-                          <div className="h-3 w-px bg-white/30 mx-1" />
-                          <button
-                            type="button"
-                            onClick={() => handleAlign('center')}
-                            className="p-1 hover:bg-white/20 rounded transition-colors text-white"
-                            title="Căn chính giữa (X=0, Y=0)"
-                          >
-                            <Crosshair className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 text-[11px] text-gray-300 flex items-center gap-1.5 text-center">
-                      <Move className="w-3.5 h-3.5 text-[#C59B27] flex-shrink-0 animate-bounce" />
-                      <span>
-                        <strong>Thao tác:</strong> Kéo giữ chuột trực tiếp trên ảnh để chọn góc đẹp · Lăn chuột để Zoom nhanh.
+                      <span>Khung chuẩn: <strong>{deviceConfig[previewDevice].widthLabel}</strong></span>
+                      <span className="font-semibold text-emerald-700">
+                        ● 1 ảnh chung tự động căn vừa
                       </span>
                     </div>
                   </div>
 
-                  {/* BẢNG CĂN CHỈNH ẢNH & ĐẶT LẠI (Requirement 3, 4, 5) */}
+                  {/* KHUNG DEVICEFRAME GIẢ LẬP ĐÚNG CHIỀU RỘNG THẬT (1600 / 1280 / 768 / 390px) */}
+                  <div className="p-3 bg-slate-900/95 border border-slate-700 rounded-2xl overflow-hidden flex flex-col items-center justify-center min-h-[260px] shadow-xl relative">
+                    <div
+                      className={`w-full rounded-xl overflow-hidden shadow-2xl border border-white/10 relative ${
+                        previewDevice === 'mobile' ? 'max-w-[300px] mx-auto ring-4 ring-slate-800' : ''
+                      }`}
+                    >
+                      <DeviceFrame targetWidth={deviceConfig[previewDevice].previewWidth}>
+                        <BannerDisplay
+                          banner={formData}
+                          isInteractive={true}
+                          isFocalPointMode={showFocalPointPicker}
+                          onPositionChange={({ positionX, positionY }) => {
+                            updateCurrentDeviceSetting({ positionX, positionY });
+                          }}
+                          onFocalPointChange={(fp) => {
+                            setFormData((prev) => ({ ...prev, focalPoint: fp }));
+                            showToast(`Đã đặt tâm lấy nét tại (${fp.x}%, ${fp.y}%)`);
+                          }}
+                          onZoomChange={(delta) => handleZoomStep(delta)}
+                          isLivePreview={true}
+                          showDragHint={true}
+                        />
+                      </DeviceFrame>
+
+                      {/* Thanh công cụ nổi trực tiếp trên góc ảnh Preview */}
+                      <div className="absolute top-2.5 right-2.5 z-30 flex items-center gap-1 bg-black/75 backdrop-blur-md px-2 py-1 rounded-xl border border-white/20 text-white shadow-2xl">
+                        <button
+                          type="button"
+                          onClick={() => handleZoomStep(-5)}
+                          className="p-1 hover:bg-white/20 rounded transition-colors text-white"
+                          title="Thu nhỏ (-5%)"
+                        >
+                          <ZoomOut className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="text-[11px] font-mono font-bold px-1 text-amber-300">
+                          {activeDeviceSettings.zoomX ?? 100}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleZoomStep(5)}
+                          className="p-1 hover:bg-white/20 rounded transition-colors text-white"
+                          title="Phóng to (+5%)"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </button>
+                        <div className="h-3 w-px bg-white/30 mx-0.5" />
+                        <button
+                          type="button"
+                          onClick={() => setShowFocalPointPicker((v) => !v)}
+                          className={`p-1 rounded transition-colors ${
+                            showFocalPointPicker ? 'bg-[#C59B27] text-black' : 'hover:bg-white/20 text-white'
+                          }`}
+                          title="Chọn điểm lấy nét (Click lên ảnh để đặt tâm Zoom)"
+                        >
+                          <Crosshair className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 text-[11px] text-gray-300 flex items-center gap-1.5 text-center">
+                      <Move className="w-3.5 h-3.5 text-[#C59B27] flex-shrink-0" />
+                      <span>
+                        {showFocalPointPicker
+                          ? 'Chế độ chọn tâm Zoom: Click trực tiếp vào điểm chính trên ảnh.'
+                          : 'Kéo ảnh để dịch chuyển · Lăn chuột để Zoom · Đổi tab trên để xem từng thiết bị.'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* BẢNG CĂN CHỈNH THEO THIẾT BỊ */}
                   <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs space-y-4">
-                    <div className="flex items-center justify-between border-b pb-2.5">
+                    <div className="flex items-center justify-between border-b pb-2.5 flex-wrap gap-2">
                       <div className="text-xs font-bold text-gray-900 flex items-center gap-2">
                         <Sliders className="w-4 h-4 text-[#8B1E21]" />
-                        <span>Bộ Công Cụ Căn Chỉnh & Crop Ảnh</span>
+                        <span>Căn chỉnh cho {deviceConfig[previewDevice].label}</span>
                       </div>
 
-                      {/* NÚT ĐẶT LẠI (Requirement 4) & TỰ ĐỘNG CĂN ĐẸP (Requirement 5) */}
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={handleAutoSmartFit}
                           className="px-2.5 py-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg flex items-center gap-1 transition-colors"
-                          title="Tự động căn góc hợp lý theo ảnh gốc mà không méo ảnh"
+                          title="Tự động căn vừa mọi thiết bị (Không cắt ảnh, giữ màu gốc)"
                         >
                           <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Tự động căn đẹp</span>
+                          <span>Tự động căn vừa mọi thiết bị</span>
                         </button>
 
                         <button
                           type="button"
                           onClick={handleResetAdjustments}
                           className="px-2.5 py-1 text-[11px] font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg flex items-center gap-1 transition-colors"
-                          title="Đặt lại Zoom về 100%, X/Y về 0 và khung về mặc định"
+                          title="Đặt lại thông số của thiết bị đang chọn"
                         >
                           <RotateCcw className="w-3.5 h-3.5 text-gray-500" />
                           <span>Đặt lại</span>
@@ -1779,16 +1714,16 @@ export default function BannersTab({ token }) {
                       </div>
                     </div>
 
-                    {/* 1. CHẾ ĐỘ HIỂN THỊ TRONG KHUNG (Cover, Contain, Fill) */}
+                    {/* 1. CHẾ ĐỘ HIỂN THỊ TRONG KHUNG (Contain mặc định, Cover, Fill) */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs font-semibold text-gray-700">
-                        <span>Chế độ vừa khung (Object-Fit)</span>
+                        <span>Chế độ hiển thị ảnh (Object-Fit)</span>
                       </div>
                       <div className="grid grid-cols-3 gap-2">
                         {[
-                          { id: 'cover', icon: Scan, label: 'Lấp đầy (Cover)', desc: 'Phủ 100% khung không hở viền' },
-                          { id: 'contain', icon: ImageIcon, label: 'Đầy đủ (Contain)', desc: 'Thấy trọn vẹn 100% ảnh' },
-                          { id: 'fill', icon: Maximize2, label: 'Kéo dãn (Fill)', desc: 'Khớp sát 4 cạnh' },
+                          { id: 'contain', icon: ImageIcon, label: 'Tự động vừa (Khuyên dùng)', desc: 'Thấy 100% ảnh, không cắt' },
+                          { id: 'cover', icon: Scan, label: 'Lấp đầy (Cover)', desc: 'Phủ kín khung (có thể cắt mép)' },
+                          { id: 'fill', icon: Maximize2, label: 'Kéo dãn (Fill)', desc: 'Ép sát 4 cạnh khung' },
                         ].map((m) => {
                           const IconComp = m.icon;
                           const isSelected = formData.fitMode === m.id;
@@ -1803,9 +1738,9 @@ export default function BannersTab({ token }) {
                                   : 'border-gray-200 hover:border-gray-300 text-gray-700 bg-white'
                               }`}
                             >
-                              <div className="text-xs flex items-center gap-1">
-                                <IconComp className="w-3.5 h-3.5" />
-                                <span>{m.label}</span>
+                              <div className="text-[11px] flex items-center gap-1">
+                                <IconComp className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">{m.label}</span>
                               </div>
                               <div className="text-[9.5px] text-gray-400 font-normal mt-0.5">{m.desc}</div>
                             </button>
@@ -1814,10 +1749,22 @@ export default function BannersTab({ token }) {
                       </div>
                     </div>
 
-                    {/* 2. CĂN NHANH HƯỚNG (Requirement 5) */}
-                    <div className="space-y-1.5 pt-1 border-t border-gray-100">
+                    {/* 2. ĐIỂM LẤY NÉT & CĂN NHANH HƯỚNG */}
+                    <div className="space-y-2 pt-1 border-t border-gray-100">
                       <div className="flex items-center justify-between text-xs font-semibold text-gray-700">
-                        <span>Căn nhanh hướng hiển thị ảnh</span>
+                        <span>Tâm phóng to (Focal Point) & Căn hướng</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowFocalPointPicker((v) => !v)}
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold flex items-center gap-1 border transition-colors ${
+                            showFocalPointPicker
+                              ? 'bg-[#C59B27] text-[#1E120D] border-[#C59B27]'
+                              : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                          }`}
+                        >
+                          <Crosshair className="w-3 h-3" />
+                          <span>{showFocalPointPicker ? 'Đang chọn trên ảnh...' : 'Chọn điểm lấy nét'}</span>
+                        </button>
                       </div>
                       <div className="grid grid-cols-5 gap-1.5">
                         <button
@@ -1826,7 +1773,7 @@ export default function BannersTab({ token }) {
                           className="px-2 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-[11px] font-semibold text-gray-700 flex items-center justify-center gap-1"
                         >
                           <Crosshair className="w-3.5 h-3.5 text-[#8B1E21]" />
-                          <span>Chính giữa</span>
+                          <span>Giữa</span>
                         </button>
                         <button
                           type="button"
@@ -1863,34 +1810,45 @@ export default function BannersTab({ token }) {
                       </div>
                     </div>
 
-                    {/* 3. ĐIỀU CHỈNH ZOOM (Requirement 3, 4) */}
+                    {/* 3. ĐIỀU CHỈNH ZOOM NGANG / DỌC RIÊNG THEO THIẾT BỊ */}
                     <div className="space-y-2 pt-1 border-t border-gray-100">
                       <div className="flex items-center justify-between text-xs font-semibold text-gray-700">
                         <div className="flex items-center gap-1.5">
-                          <span>Thu phóng (Zoom)</span>
+                          <span>Thu phóng ({deviceConfig[previewDevice].label})</span>
                           <span className="font-mono text-[#8B1E21] font-bold text-xs bg-red-50 px-1.5 py-0.5 rounded">
-                            {formData.zoomX}%
+                            {activeDeviceSettings.zoomX ?? 100}%
+                            {formData.lockAspectRatio === false ? ` × ${activeDeviceSettings.zoomY ?? 100}%` : ''}
                           </span>
                         </div>
 
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => handleZoomStep(-5)}
-                            className="px-2 py-0.5 text-[11px] bg-gray-100 hover:bg-gray-200 text-gray-700 rounded font-semibold transition-colors"
+                            onClick={() =>
+                              setFormData((p) => ({ ...p, lockAspectRatio: p.lockAspectRatio === false }))
+                            }
+                            className={`px-2 py-0.5 text-[11px] rounded font-semibold flex items-center gap-1 border transition-colors ${
+                              formData.lockAspectRatio !== false
+                                ? 'bg-gray-100 text-gray-700 border-gray-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-300'
+                            }`}
+                            title="Khóa hoặc tách riêng Zoom Ngang / Zoom Dọc"
                           >
-                            -5%
+                            {formData.lockAspectRatio !== false ? (
+                              <>
+                                <Lock className="w-3 h-3" />
+                                <span>Khóa X/Y</span>
+                              </>
+                            ) : (
+                              <>
+                                <Unlock className="w-3 h-3" />
+                                <span>Tách X/Y</span>
+                              </>
+                            )}
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleZoomStep(5)}
-                            className="px-2 py-0.5 text-[11px] bg-gray-100 hover:bg-gray-200 text-gray-700 rounded font-semibold transition-colors"
-                          >
-                            +5%
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUnifiedZoom(100)}
+                            onClick={() => updateCurrentDeviceSetting({ zoomX: 100, zoomY: 100 })}
                             className="px-2 py-0.5 text-[11px] bg-gray-100 hover:bg-gray-200 text-gray-700 rounded font-semibold transition-colors"
                           >
                             100%
@@ -1898,37 +1856,67 @@ export default function BannersTab({ token }) {
                         </div>
                       </div>
 
-                      <input
-                        type="range"
-                        min="20"
-                        max="300"
-                        step="1"
-                        value={formData.zoomX}
-                        onChange={(e) => handleUnifiedZoom(e.target.value)}
-                        className="w-full accent-[#8B1E21]"
-                      />
-                      <div className="flex justify-between text-[10px] text-gray-400">
-                        <span>20% (Thu nhỏ)</span>
-                        <span>100% (Gốc)</span>
-                        <span>300% (Phóng to)</span>
-                      </div>
+                      {formData.lockAspectRatio !== false ? (
+                        <input
+                          type="range"
+                          min="50"
+                          max="250"
+                          step="1"
+                          value={activeDeviceSettings.zoomX ?? 100}
+                          onChange={(e) => handleZoomAxisChange('zoomX', e.target.value)}
+                          className="w-full accent-[#8B1E21]"
+                        />
+                      ) : (
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <div className="flex items-center justify-between text-[11px] text-gray-500 mb-1">
+                              <span>Zoom Ngang (X)</span>
+                              <span className="font-mono font-bold text-gray-800">{activeDeviceSettings.zoomX ?? 100}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min="50"
+                              max="250"
+                              step="1"
+                              value={activeDeviceSettings.zoomX ?? 100}
+                              onChange={(e) => handleZoomAxisChange('zoomX', e.target.value)}
+                              className="w-full accent-[#8B1E21]"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex items-center justify-between text-[11px] text-gray-500 mb-1">
+                              <span>Zoom Dọc (Y)</span>
+                              <span className="font-mono font-bold text-gray-800">{activeDeviceSettings.zoomY ?? 100}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min="50"
+                              max="250"
+                              step="1"
+                              value={activeDeviceSettings.zoomY ?? 100}
+                              onChange={(e) => handleZoomAxisChange('zoomY', e.target.value)}
+                              className="w-full accent-[#8B1E21]"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
 
-                    {/* 4. TỌA ĐỘ VỊ TRÍ X / Y (Requirement 3, 4) */}
+                    {/* 4. DỊCH CHUYỂN VỊ TRÍ X% / Y% TRÊN THIẾT BỊ ĐANG CHỌN */}
                     <div className="space-y-2 pt-1 border-t border-gray-100">
                       <div className="flex items-center justify-between text-xs font-semibold text-gray-700">
                         <div className="flex items-center gap-1.5">
-                          <span>Vị trí trục X / Y (Tọa độ)</span>
+                          <span>Dịch chuyển khung (%)</span>
                           <span className="font-mono text-gray-600 text-xs">
-                            (X: {formData.positionX}px · Y: {formData.positionY}px)
+                            (X: {activeDeviceSettings.positionX ?? 0}% · Y: {activeDeviceSettings.positionY ?? 0}%)
                           </span>
                         </div>
                         <button
                           type="button"
-                          onClick={() => setFormData((prev) => ({ ...prev, positionX: 0, positionY: 0 }))}
+                          onClick={() => updateCurrentDeviceSetting({ positionX: 0, positionY: 0 })}
                           className="text-[11px] text-[#8B1E21] hover:underline font-semibold"
                         >
-                          Về tọa độ 0
+                          Về 0%
                         </button>
                       </div>
 
@@ -1936,15 +1924,15 @@ export default function BannersTab({ token }) {
                         <div>
                           <div className="flex items-center justify-between text-[11px] text-gray-500 mb-1">
                             <span>Ngang (X)</span>
-                            <span className="font-mono font-bold text-gray-800">{formData.positionX}px</span>
+                            <span className="font-mono font-bold text-gray-800">{activeDeviceSettings.positionX ?? 0}%</span>
                           </div>
                           <input
                             type="range"
-                            min="-500"
-                            max="500"
+                            min="-50"
+                            max="50"
                             step="1"
-                            value={formData.positionX}
-                            onChange={(e) => setFormData({ ...formData, positionX: Number(e.target.value) })}
+                            value={activeDeviceSettings.positionX ?? 0}
+                            onChange={(e) => updateCurrentDeviceSetting({ positionX: Number(e.target.value) })}
                             className="w-full accent-[#8B1E21]"
                           />
                         </div>
@@ -1952,15 +1940,15 @@ export default function BannersTab({ token }) {
                         <div>
                           <div className="flex items-center justify-between text-[11px] text-gray-500 mb-1">
                             <span>Dọc (Y)</span>
-                            <span className="font-mono font-bold text-gray-800">{formData.positionY}px</span>
+                            <span className="font-mono font-bold text-gray-800">{activeDeviceSettings.positionY ?? 0}%</span>
                           </div>
                           <input
                             type="range"
-                            min="-500"
-                            max="500"
+                            min="-50"
+                            max="50"
                             step="1"
-                            value={formData.positionY}
-                            onChange={(e) => setFormData({ ...formData, positionY: Number(e.target.value) })}
+                            value={activeDeviceSettings.positionY ?? 0}
+                            onChange={(e) => updateCurrentDeviceSetting({ positionY: Number(e.target.value) })}
                             className="w-full accent-[#8B1E21]"
                           />
                         </div>
@@ -1968,7 +1956,7 @@ export default function BannersTab({ token }) {
                     </div>
                   </div>
 
-                  {/* NÚT XEM TRƯỚC TOÀN MÀN HÌNH (Requirement 13) */}
+                  {/* NÚT XEM TRƯỚC TOÀN MÀN HÌNH */}
                   <button
                     type="button"
                     onClick={() => setShowFullscreenPreview(true)}
@@ -2022,7 +2010,7 @@ export default function BannersTab({ token }) {
                 Live Preview Toàn Màn Hình · Phố Hàng Mã
               </span>
               <span className="hidden sm:inline-block text-[11px] text-gray-400">
-                (Tỷ lệ: {Number(formData.aspectRatio).toFixed(2)}:1 · Zoom: {formData.zoomX}% · Khung: {formData.heightSize})
+                ({deviceConfig[previewDevice].widthLabel} · Zoom: {activeDeviceSettings.zoomX ?? 100}%)
               </span>
             </div>
 
@@ -2030,10 +2018,10 @@ export default function BannersTab({ token }) {
             <div className="flex items-center gap-2">
               <div className="hidden md:flex items-center gap-1 bg-white/10 p-1 rounded-xl">
                 {[
-                  { id: 'DESKTOP', icon: Monitor, label: 'Desktop' },
-                  { id: 'LAPTOP', icon: Laptop, label: 'Laptop' },
-                  { id: 'TABLET', icon: Tablet, label: 'Tablet' },
-                  { id: 'MOBILE', icon: Smartphone, label: 'Mobile' },
+                  { id: 'desktop', icon: Monitor, label: 'Desktop' },
+                  { id: 'laptop', icon: Laptop, label: 'Laptop' },
+                  { id: 'tablet', icon: Tablet, label: 'Tablet' },
+                  { id: 'mobile', icon: Smartphone, label: 'Mobile' },
                 ].map((d) => {
                   const IconC = d.icon;
                   return (
@@ -2062,14 +2050,18 @@ export default function BannersTab({ token }) {
           </div>
 
           {/* Vùng banner chính xác như hiển thị ngoài trang chủ */}
-          <div className="flex-1 overflow-y-auto flex items-center justify-center p-0 bg-[#FAF7F2]">
-            <div style={deviceConfig[previewDevice].containerStyle} className="transition-all duration-300 w-full shadow-2xl">
-              <BannerDisplay
-                banner={formData}
-                device={previewDevice}
-                isInteractive={false}
-                isLivePreview={true}
-              />
+          <div className="flex-1 overflow-y-auto flex items-center justify-center p-4 bg-[#FAF7F2]">
+            <div
+              className="w-full shadow-2xl rounded-xl overflow-hidden bg-[#1E120D] transition-all duration-300"
+              style={{ maxWidth: `${deviceConfig[previewDevice].previewWidth}px` }}
+            >
+              <DeviceFrame targetWidth={deviceConfig[previewDevice].previewWidth}>
+                <BannerDisplay
+                  banner={formData}
+                  isInteractive={false}
+                  isLivePreview={true}
+                />
+              </DeviceFrame>
             </div>
           </div>
 

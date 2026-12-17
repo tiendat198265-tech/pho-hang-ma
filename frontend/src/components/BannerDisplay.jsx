@@ -1,21 +1,60 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Sparkles, Move, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, Move, Volume2, VolumeX, Crosshair } from 'lucide-react';
+import {
+  useElementWidth,
+  getDeviceKey,
+  mapDevicePropToKey,
+  resolveAspectRatio,
+  resolveFocalPoint,
+  formatTransformOrigin,
+} from './bannerBreakpoints';
 
 /**
- * BannerDisplay: Shared banner rendering component used by both
- * HomePage (Customer facing) and Admin BannersTab (Live & Fullscreen Preview).
- * Ensures 100% visual and structural consistency.
+ * Helper to render either internal React Router <Link> or external <a>
+ */
+function SmartBannerLink({ url, className, children, isLivePreview }) {
+  if (isLivePreview) {
+    return <span className={className}>{children}</span>;
+  }
+  const targetUrl = url || '/bo-mau';
+  if (/^https?:\/\//i.test(targetUrl)) {
+    return (
+      <a
+        href={targetUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={className}
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <Link to={targetUrl} className={className}>
+      {children}
+    </Link>
+  );
+}
+
+/**
+ * BannerDisplay: Shared responsive banner component used by
+ * HomePage (Customer facing) and Admin BannersTab (DeviceFrame & Fullscreen Preview).
+ * Automatically adapts frame ratio & layout to container width (mobile/tablet/laptop/desktop)
+ * from a single uploaded image without cropping or stretching.
  */
 export default function BannerDisplay({
   banner = {},
-  device = 'DESKTOP', // 'DESKTOP' | 'LAPTOP' | 'TABLET' | 'MOBILE'
-  isInteractive = false, // If true, enables dragging image to change positionX & positionY
-  onPositionChange, // ({ positionX, positionY }) => void
+  device = null, // Optional override: 'DESKTOP' | 'LAPTOP' | 'TABLET' | 'MOBILE' | null (auto-measure)
+  isInteractive = false, // Enables dragging image (%) or picking focal point
+  isFocalPointMode = false, // When true, click sets focalPoint { x, y }
+  onPositionChange, // ({ positionX, positionY }) => void (percentages)
+  onFocalPointChange, // ({ x, y }) => void (percentages)
   onZoomChange, // (delta) => void
-  isLivePreview = false, // In admin preview, buttons are not navigational
-  aspectRatioOverride,
-  heightClassOverride,
+  onNaturalDimensions, // ({ width, height, ratio }) => void
+  isLivePreview = false,
+  aspectRatioOverride = null,
+  heightClassOverride = '',
   showDragHint = true,
   className = '',
   isActive = true,
@@ -38,30 +77,47 @@ export default function BannerDisplay({
     videoLoop = true,
     overlay = false,
     overlayOpacity = 30,
-    aspectRatio = 2.63,
+    aspectRatio = null,
     heightSize = 'LARGE',
     customHeight = '',
     zoomX = 100,
     zoomY = 100,
     positionX = 0,
     positionY = 0,
-    focalPoint = 'center',
-    fitMode = 'cover',
+    focalPoint = { x: 50, y: 50 },
+    fitMode = 'contain',
     bgStyle = 'blur',
     isPureImage = false,
+    deviceSettings = null,
   } = banner;
 
-  const containerRef = useRef(null);
+  const rootRef = useRef(null);
+  const mediaFrameRef = useRef(null);
   const videoRef = useRef(null);
+
+  const measuredWidth = useElementWidth(rootRef);
+  const deviceKey = mapDevicePropToKey(device) || getDeviceKey(measuredWidth);
+
+  const [naturalRatio, setNaturalRatio] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const dragStartRef = useRef({ startX: 0, startY: 0, posX: 0, posY: 0 });
+  const dragStartRef = useRef({ startX: 0, startY: 0, posX: 0, posY: 0, frameW: 1, frameH: 1 });
   const [isMuted, setIsMuted] = useState(videoMuted !== false);
 
   useEffect(() => {
     setIsMuted(videoMuted !== false);
   }, [videoMuted]);
 
-  // Video playback management: pause when inactive to save GPU/CPU cycles and prevent lag
+  // Reset natural ratio when image source changes
+  const activeImage =
+    deviceKey === 'mobile' && mobileImageUrl
+      ? mobileImageUrl
+      : imageUrl || mobileImageUrl || '';
+
+  useEffect(() => {
+    setNaturalRatio(0);
+  }, [activeImage]);
+
+  // Video playback management
   useEffect(() => {
     if (!videoRef.current) return;
     if (isActive) {
@@ -74,15 +130,13 @@ export default function BannerDisplay({
     }
   }, [isActive]);
 
-  // Determine active video & image
   const activeVideo =
-    device === 'MOBILE' && mobileVideoUrl
+    deviceKey === 'mobile' && mobileVideoUrl
       ? mobileVideoUrl
-      : videoUrl || (/\.(mp4|webm|mov|ogg)($|\?)/i.test(imageUrl) ? imageUrl : '');
+      : videoUrl || mobileVideoUrl || (/\.(mp4|webm|mov|ogg)($|\?)/i.test(imageUrl) ? imageUrl : '');
 
   const isVideo = mediaType === 'video' || Boolean(activeVideo);
 
-  // Helper for YouTube embeds
   const getYouTubeId = (url) => {
     if (!url) return null;
     const match = url.match(
@@ -92,26 +146,62 @@ export default function BannerDisplay({
   };
   const youTubeId = isVideo && activeVideo ? getYouTubeId(activeVideo) : null;
 
-  // Choose appropriate image: mobileImageUrl on mobile device, else imageUrl
-  const activeImage =
-    device === 'MOBILE' && mobileImageUrl
-      ? mobileImageUrl
-      : imageUrl || '';
+  // Resolve per-device transform settings
+  const perDevice = deviceSettings?.[deviceKey] || null;
+  const activeZoomX = perDevice?.zoomX !== undefined ? Number(perDevice.zoomX) : Number(zoomX ?? 100);
+  const activeZoomY = perDevice?.zoomY !== undefined ? Number(perDevice.zoomY) : Number(zoomY ?? 100);
+  const activePosX = perDevice?.positionX !== undefined ? Number(perDevice.positionX) : Number(positionX ?? 0);
+  const activePosY = perDevice?.positionY !== undefined ? Number(perDevice.positionY) : Number(positionY ?? 0);
 
-  // Drag handler for interactive mode
+  const resolvedFocal = resolveFocalPoint(focalPoint);
+  const transformOrigin = formatTransformOrigin(resolvedFocal);
+
+  // Resolve responsive aspect ratio for the current device
+  const frameAspectRatio = resolveAspectRatio({
+    deviceKey,
+    deviceSettings,
+    naturalRatio,
+    aspectRatioOverride,
+    fallbackAspectRatio: aspectRatio,
+  });
+
+  // Max height cap for desktop/laptop/tablet so tall images don't push the page down excessively
+  const getMaxHeightStyle = () => {
+    if (heightClassOverride) return {};
+    if (heightSize === 'CUSTOM' && customHeight) {
+      return { height: customHeight };
+    }
+    if (deviceKey === 'mobile') {
+      return { maxHeight: '78vh' };
+    }
+    switch (heightSize) {
+      case 'STANDARD':
+        return { maxHeight: 'min(500px, 68vh)' };
+      case 'XLARGE':
+        return { maxHeight: 'min(760px, 84vh)' };
+      case 'FULL':
+        return { maxHeight: '86vh' };
+      case 'LARGE':
+      default:
+        return { maxHeight: 'min(640px, 76vh)' };
+    }
+  };
+
+  // Pointer drag / focal-point click handling
   useEffect(() => {
-    if (!isInteractive || !isDragging) return;
+    if (!isInteractive || !isDragging || isFocalPointMode) return;
 
     const handlePointerMove = (e) => {
       const clientX = e.clientX ?? e.touches?.[0]?.clientX;
       const clientY = e.clientY ?? e.touches?.[0]?.clientY;
       if (clientX === undefined || clientY === undefined) return;
 
-      const deltaX = Math.round(clientX - dragStartRef.current.startX);
-      const deltaY = Math.round(clientY - dragStartRef.current.startY);
+      const { startX, startY, posX, posY, frameW, frameH } = dragStartRef.current;
+      const deltaPctX = ((clientX - startX) / Math.max(frameW, 1)) * 100;
+      const deltaPctY = ((clientY - startY) / Math.max(frameH, 1)) * 100;
 
-      const nextX = Math.min(Math.max(dragStartRef.current.posX + deltaX, -800), 800);
-      const nextY = Math.min(Math.max(dragStartRef.current.posY + deltaY, -800), 800);
+      const nextX = Math.round(Math.min(Math.max(posX + deltaPctX, -60), 60) * 10) / 10;
+      const nextY = Math.round(Math.min(Math.max(posY + deltaPctY, -60), 60) * 10) / 10;
 
       if (onPositionChange) {
         onPositionChange({ positionX: nextX, positionY: nextY });
@@ -133,22 +223,36 @@ export default function BannerDisplay({
       window.removeEventListener('touchmove', handlePointerMove);
       window.removeEventListener('touchend', handlePointerUp);
     };
-  }, [isInteractive, isDragging, onPositionChange]);
+  }, [isInteractive, isDragging, isFocalPointMode, onPositionChange]);
 
   const handlePointerDown = (e) => {
     if (!isInteractive) return;
-    if (e.button !== undefined && e.button !== 0) return; // Left click only
-    e.preventDefault();
-    setIsDragging(true);
+    if (e.button !== undefined && e.button !== 0) return;
 
+    const rect = mediaFrameRef.current?.getBoundingClientRect();
     const clientX = e.clientX ?? e.touches?.[0]?.clientX;
     const clientY = e.clientY ?? e.touches?.[0]?.clientY;
+    if (clientX === undefined || clientY === undefined) return;
 
+    if (isFocalPointMode && rect && rect.width > 0 && rect.height > 0) {
+      e.preventDefault();
+      const x = Math.round(Math.min(Math.max(((clientX - rect.left) / rect.width) * 100, 0), 100));
+      const y = Math.round(Math.min(Math.max(((clientY - rect.top) / rect.height) * 100, 0), 100));
+      if (onFocalPointChange) {
+        onFocalPointChange({ x, y });
+      }
+      return;
+    }
+
+    e.preventDefault();
+    setIsDragging(true);
     dragStartRef.current = {
       startX: clientX,
       startY: clientY,
-      posX: positionX || 0,
-      posY: positionY || 0,
+      posX: activePosX || 0,
+      posY: activePosY || 0,
+      frameW: rect?.width || 400,
+      frameH: rect?.height || 200,
     };
   };
 
@@ -159,32 +263,9 @@ export default function BannerDisplay({
     onZoomChange(delta);
   };
 
-  // Determine height classes for full presentation
-  const getHeightStyleOrClass = () => {
-    if (heightClassOverride) return { className: heightClassOverride, style: {} };
-    if (heightSize === 'CUSTOM' && customHeight) {
-      return { className: 'w-full', style: { height: customHeight } };
-    }
-    switch (heightSize) {
-      case 'FULL':
-        return { className: 'h-[520px] sm:h-[640px] lg:h-[780px] xl:h-[860px]', style: {} };
-      case 'XLARGE':
-        return { className: 'h-[480px] sm:h-[580px] lg:h-[700px]', style: {} };
-      case 'STANDARD':
-        return { className: 'h-[360px] sm:h-[440px] lg:h-[520px]', style: {} };
-      case 'LARGE':
-      default:
-        return { className: 'h-[420px] sm:h-[520px] lg:h-[630px]', style: {} };
-    }
-  };
-
-  const { className: heightClass, style: customHeightStyle } = getHeightStyleOrClass();
-
-  // Background style container class
   const bgContainerClass =
-    bgStyle === 'dark' ? 'bg-[#1E120D]' : bgStyle === 'black' ? 'bg-black' : 'bg-[#120B08]';
+    bgStyle === 'dark' ? 'bg-[#1E120D]' : bgStyle === 'black' ? 'bg-black' : 'bg-[#1A120E]';
 
-  // Has any text to display
   const hasText =
     !isPureImage &&
     Boolean(
@@ -195,325 +276,343 @@ export default function BannerDisplay({
         secondaryLinkText?.trim()
     );
 
-  // Responsive typography classes based on device
+  // On mobile (<640px), place text & buttons below the image so the photo is never obscured
+  const stackTextBelowOnMobile = deviceKey === 'mobile' && hasText && !heightClassOverride;
+
   const typography = {
     badge:
-      device === 'MOBILE'
-        ? 'text-[10px] px-2 py-0.5'
-        : device === 'TABLET'
+      deviceKey === 'mobile'
+        ? 'text-[10px] px-2.5 py-0.5'
+        : deviceKey === 'tablet'
         ? 'text-[11px] px-2.5 py-0.5'
         : 'text-[11.5px] px-3 py-1',
     title:
-      device === 'MOBILE'
-        ? 'text-base font-bold leading-snug'
-        : device === 'TABLET'
+      deviceKey === 'mobile'
+        ? 'text-lg font-bold leading-snug'
+        : deviceKey === 'tablet'
         ? 'text-xl font-bold leading-tight'
-        : 'text-xl sm:text-2xl md:text-3xl lg:text-4xl font-bold leading-tight',
+        : 'text-2xl lg:text-4xl font-bold leading-tight',
     desc:
-      device === 'MOBILE'
-        ? 'text-[11px] line-clamp-2'
-        : device === 'TABLET'
+      deviceKey === 'mobile'
+        ? 'text-xs line-clamp-3'
+        : deviceKey === 'tablet'
         ? 'text-xs line-clamp-2'
-        : 'text-xs sm:text-sm lg:text-[15px] line-clamp-3',
+        : 'text-sm lg:text-[15px] line-clamp-3',
     btn:
-      device === 'MOBILE'
-        ? 'text-[11px] px-3.5 py-1.5'
-        : device === 'TABLET'
+      deviceKey === 'mobile'
         ? 'text-xs px-4 py-2'
-        : 'text-xs sm:text-sm px-5 py-2.5',
+        : deviceKey === 'tablet'
+        ? 'text-xs px-4 py-2'
+        : 'text-sm px-5 py-2.5',
     padding:
-      device === 'MOBILE'
-        ? 'p-4 sm:p-5'
-        : device === 'TABLET'
-        ? 'p-5 sm:p-8'
-        : 'p-4 sm:p-8 lg:p-12',
+      deviceKey === 'tablet' ? 'p-5 sm:p-7' : 'p-6 lg:p-12',
   };
 
-  return (
-    <div
-      ref={containerRef}
-      style={{
-        ...customHeightStyle,
-        ...(aspectRatioOverride
-          ? { paddingBottom: `${(1 / aspectRatioOverride) * 100}%` }
-          : {}),
-      }}
-      className={`relative w-full overflow-hidden select-none ${bgContainerClass} ${
-        aspectRatioOverride ? '' : heightClass
-      } ${className}`}
-      onWheel={handleWheel}
-    >
-      {/* 1. Nền mờ nghệ thuật nếu bật - tối ưu GPU rasterization */}
-      {bgStyle === 'blur' && activeImage && (
+  const effectiveFitClass =
+    fitMode === 'cover'
+      ? 'object-cover'
+      : fitMode === 'fill'
+      ? 'object-fill'
+      : 'object-contain';
+
+  const renderTextBlock = (isMobileStacked = false) => (
+    <div className={isMobileStacked ? 'space-y-2' : 'max-w-2xl space-y-2 sm:space-y-3 pointer-events-auto'}>
+      {subtitle?.trim() && (
         <div
-          className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none"
-          style={{ willChange: 'transform, opacity', transform: 'translateZ(0)' }}
+          className={`transition-all duration-700 ease-out transform ${
+            isActive ? 'opacity-100 translate-y-0 delay-100' : 'opacity-0 translate-y-3'
+          }`}
         >
-          <div
-            className="w-full h-full filter blur-xl scale-110 opacity-50"
-            style={{
-              backgroundImage: `url(${activeImage})`,
-              backgroundPosition: 'center',
-              backgroundSize: 'cover',
-              transform: 'translateZ(0)',
-            }}
-          />
+          <span
+            className={`inline-block bg-[#C59B27] text-[#1E120D] font-bold rounded-sm shadow-md uppercase tracking-wider ${typography.badge}`}
+          >
+            {subtitle}
+          </span>
         </div>
       )}
 
-      {/* 2. Vùng ảnh chính với khả năng kéo thả nếu interactive */}
+      {title?.trim() && (
+        <h2
+          className={`font-serif text-white transition-all duration-700 ease-out transform ${
+            isMobileStacked ? '' : 'drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]'
+          } ${typography.title} ${
+            isActive ? 'opacity-100 translate-y-0 delay-200' : 'opacity-0 translate-y-4'
+          }`}
+        >
+          {title}
+        </h2>
+      )}
+
+      {description?.trim() && (
+        <p
+          className={`text-gray-200 font-light leading-relaxed max-w-xl transition-all duration-700 ease-out transform ${
+            isMobileStacked ? '' : 'drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]'
+          } ${typography.desc} ${
+            isActive ? 'opacity-100 translate-y-0 delay-300' : 'opacity-0 translate-y-4'
+          }`}
+        >
+          {description}
+        </p>
+      )}
+
+      {(linkText?.trim() || secondaryLinkText?.trim()) && (
+        <div
+          className={`pt-2 flex items-center gap-2.5 sm:gap-3.5 flex-wrap transition-all duration-700 ease-out transform ${
+            isActive ? 'opacity-100 translate-y-0 delay-500' : 'opacity-0 translate-y-4'
+          }`}
+        >
+          {linkText?.trim() && (
+            <SmartBannerLink
+              url={linkUrl || '/bo-mau'}
+              isLivePreview={isLivePreview}
+              className={`inline-flex items-center gap-1.5 bg-[#8B1E21] hover:bg-[#A32427] text-white font-semibold rounded-[4px] shadow-lg border border-[#A32427] transition-all hover:scale-105 active:scale-95 cursor-pointer ${typography.btn}`}
+            >
+              <span>{linkText}</span>
+              <ArrowRight size={14} />
+            </SmartBannerLink>
+          )}
+
+          {secondaryLinkText?.trim() && (
+            <SmartBannerLink
+              url={secondaryLinkUrl || '/lien-he'}
+              isLivePreview={isLivePreview}
+              className={`inline-flex items-center gap-1.5 bg-black/45 hover:bg-black/65 backdrop-blur-md text-white font-medium rounded-[4px] border border-white/30 transition-all cursor-pointer ${typography.btn}`}
+            >
+              <span>{secondaryLinkText}</span>
+            </SmartBannerLink>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div ref={rootRef} className={`w-full select-none ${bgContainerClass} ${className}`}>
+      {/* MEDIA FRAME (Auto-adapts aspect ratio per device width) */}
       <div
-        onMouseDown={handlePointerDown}
-        onTouchStart={handlePointerDown}
-        className={`absolute inset-0 w-full h-full overflow-hidden flex items-center justify-center ${
-          isInteractive
-            ? isDragging
-              ? 'cursor-grabbing'
-              : 'cursor-grab'
-            : ''
-        }`}
-        title={
-          isInteractive
-            ? 'Nhấp giữ và kéo chuột để chọn vị trí hiển thị đẹp nhất. Lăn chuột để Zoom.'
-            : undefined
+        ref={mediaFrameRef}
+        style={
+          heightClassOverride
+            ? undefined
+            : {
+                aspectRatio: String(frameAspectRatio),
+                ...getMaxHeightStyle(),
+              }
         }
+        className={`relative w-full overflow-hidden ${bgContainerClass} ${heightClassOverride}`}
+        onWheel={handleWheel}
       >
-        {isVideo && youTubeId ? (
-          <div className="w-full h-full relative overflow-hidden pointer-events-none flex items-center justify-center">
-            {isActive && (
-              <iframe
-                className="w-[120%] h-[120%] absolute pointer-events-none"
-                src={`https://www.youtube.com/embed/${youTubeId}?autoplay=1&mute=1&loop=1&playlist=${youTubeId}&controls=0&showinfo=0&rel=0&modestbranding=1`}
-                title={title || 'Banner Video'}
-                allow="autoplay; encrypted-media"
-                allowFullScreen
-              />
-            )}
-          </div>
-        ) : isVideo && activeVideo ? (
+        {/* 1. Soft Blurred Backdrop (Preserves original photo colors, fills side/top gaps seamlessly) */}
+        {bgStyle === 'blur' && activeImage && !isVideo && (
           <div
-            className="w-full h-full overflow-hidden flex items-center justify-center"
-            style={{
-              transform: `translate3d(${positionX}px, ${positionY}px, 0) scale(${zoomX / 100}, ${
-                zoomY / 100
-              })`,
-              transformOrigin: focalPoint || 'center',
-              willChange: isInteractive ? 'transform' : 'auto',
-            }}
+            className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none"
+            style={{ transform: 'translateZ(0)' }}
           >
-            <video
-              ref={videoRef}
-              key={activeVideo}
-              src={activeVideo}
-              poster={activeImage || undefined}
-              autoPlay={videoAutoplay !== false}
-              muted={isMuted}
-              loop={videoLoop !== false}
-              playsInline
-              preload="auto"
+            <img
+              src={activeImage}
+              alt=""
+              aria-hidden="true"
+              className="w-full h-full object-cover scale-110 opacity-90"
               style={{
-                willChange: 'transform',
-                transform: 'translateZ(0)',
-                backfaceVisibility: 'hidden',
+                filter: 'blur(48px)',
+                transform: 'scale(1.15) translateZ(0)',
               }}
-              className={`w-full h-full pointer-events-none select-none ${
-                isInteractive ? 'transition-transform duration-75' : ''
-              } ${
-                fitMode === 'contain'
-                  ? 'object-contain'
-                  : fitMode === 'fill'
-                  ? 'object-fill'
-                  : 'object-cover'
-              }`}
             />
           </div>
-        ) : activeImage ? (
-          <div
-            className="w-full h-full overflow-hidden flex items-center justify-center"
-            style={{
-              transform: `translate3d(${positionX}px, ${positionY}px, 0) scale(${zoomX / 100}, ${
-                zoomY / 100
-              })`,
-              transformOrigin: focalPoint || 'center',
-              willChange: isInteractive ? 'transform' : 'auto',
-            }}
-          >
-            <picture className="w-full h-full block">
-              {/* Tự động switch ảnh mobile trên màn hình thực tế của khách hàng nếu không ở chế độ giả lập device */}
-              {!isLivePreview && mobileImageUrl && (
-                <source media="(max-width: 768px)" srcSet={mobileImageUrl} />
+        )}
+
+        {/* 2. Primary Image / Video Canvas */}
+        <div
+          onMouseDown={handlePointerDown}
+          onTouchStart={handlePointerDown}
+          className={`absolute inset-0 w-full h-full overflow-hidden flex items-center justify-center ${
+            isInteractive
+              ? isFocalPointMode
+                ? 'cursor-crosshair'
+                : isDragging
+                ? 'cursor-grabbing'
+                : 'cursor-grab'
+              : ''
+          }`}
+          title={
+            isInteractive
+              ? isFocalPointMode
+                ? 'Nhấp vào điểm quan trọng trên ảnh để đặt tâm lấy nét (Focal Point)'
+                : 'Kéo ảnh trực tiếp trong khung để căn góc · Lăn chuột để Zoom'
+              : undefined
+          }
+        >
+          {isVideo && youTubeId ? (
+            <div className="w-full h-full relative overflow-hidden pointer-events-none flex items-center justify-center">
+              {isActive && (
+                <iframe
+                  className="w-[120%] h-[120%] absolute pointer-events-none"
+                  src={`https://www.youtube.com/embed/${youTubeId}?autoplay=1&mute=1&loop=1&playlist=${youTubeId}&controls=0&showinfo=0&rel=0&modestbranding=1`}
+                  title={title || 'Banner Video'}
+                  allow="autoplay; encrypted-media"
+                  allowFullScreen
+                />
               )}
-              <img
-                src={activeImage}
-                alt={title || 'Phố Hàng Mã Banner'}
-                draggable={false}
+            </div>
+          ) : isVideo && activeVideo ? (
+            <div
+              className="w-full h-full overflow-hidden flex items-center justify-center"
+              style={{
+                transform: `translate(${activePosX}%, ${activePosY}%) scale(${activeZoomX / 100}, ${
+                  activeZoomY / 100
+                })`,
+                transformOrigin,
+                willChange: isInteractive ? 'transform' : 'auto',
+              }}
+            >
+              <video
+                ref={videoRef}
+                key={activeVideo}
+                src={activeVideo}
+                poster={activeImage || undefined}
+                autoPlay={videoAutoplay !== false}
+                muted={isMuted}
+                loop={videoLoop !== false}
+                playsInline
+                preload="auto"
+                onLoadedMetadata={(e) => {
+                  const vw = e.currentTarget.videoWidth;
+                  const vh = e.currentTarget.videoHeight;
+                  if (vw > 0 && vh > 0) {
+                    const ratio = Number((vw / vh).toFixed(3));
+                    setNaturalRatio(ratio);
+                    if (onNaturalDimensions) {
+                      onNaturalDimensions({ width: vw, height: vh, ratio });
+                    }
+                  }
+                }}
                 style={{
                   willChange: 'transform',
                   transform: 'translateZ(0)',
                   backfaceVisibility: 'hidden',
                 }}
-                className={`w-full h-full pointer-events-none select-none ${
-                  isInteractive
-                    ? 'transition-transform duration-75'
-                    : 'transition-transform duration-[7000ms] ease-out'
-                } ${
-                  isActive && !isInteractive ? 'scale-105' : 'scale-100'
-                } ${
-                  fitMode === 'contain'
-                    ? 'object-contain'
-                    : fitMode === 'fill'
-                    ? 'object-fill'
-                    : 'object-cover'
-                }`}
+                className={`w-full h-full pointer-events-none select-none ${effectiveFitClass}`}
               />
-            </picture>
+            </div>
+          ) : activeImage ? (
+            <div
+              className="w-full h-full overflow-hidden flex items-center justify-center"
+              style={{
+                transform: `translate(${activePosX}%, ${activePosY}%) scale(${activeZoomX / 100}, ${
+                  activeZoomY / 100
+                })`,
+                transformOrigin,
+                willChange: isInteractive ? 'transform' : 'auto',
+              }}
+            >
+              <img
+                src={activeImage}
+                alt={title || 'Phố Hàng Mã Banner'}
+                draggable={false}
+                onLoad={(e) => {
+                  const nw = e.currentTarget.naturalWidth;
+                  const nh = e.currentTarget.naturalHeight;
+                  if (nw > 0 && nh > 0) {
+                    const ratio = Number((nw / nh).toFixed(3));
+                    setNaturalRatio(ratio);
+                    if (onNaturalDimensions) {
+                      onNaturalDimensions({ width: nw, height: nh, ratio });
+                    }
+                  }
+                }}
+                style={{
+                  willChange: 'transform',
+                  transform: 'translateZ(0)',
+                  backfaceVisibility: 'hidden',
+                }}
+                className={`w-full h-full pointer-events-none select-none ${effectiveFitClass}`}
+              />
+            </div>
+          ) : isInteractive || isLivePreview ? (
+            <div className="flex flex-col items-center justify-center text-white/40 gap-2 p-4 text-center">
+              <span className="text-sm font-light">Chưa có hình ảnh hoặc video banner</span>
+              <span className="text-xs text-white/30">Vui lòng tải lên 1 ảnh duy nhất để tự động căn vừa mọi thiết bị</span>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Focal Point Marker when picking focal point in Admin */}
+        {isInteractive && isFocalPointMode && (
+          <div
+            className="absolute z-30 pointer-events-none -translate-x-1/2 -translate-y-1/2"
+            style={{ left: `${resolvedFocal.x}%`, top: `${resolvedFocal.y}%` }}
+          >
+            <div className="w-7 h-7 rounded-full border-2 border-[#C59B27] bg-black/50 flex items-center justify-center shadow-lg">
+              <Crosshair className="w-4 h-4 text-[#C59B27]" />
+            </div>
           </div>
-        ) : isInteractive || isLivePreview ? (
-          <div className="flex flex-col items-center justify-center text-white/40 gap-2 p-4 text-center">
-            <span className="text-sm font-light">Chưa có hình ảnh hoặc video banner</span>
-            <span className="text-xs text-white/30">Vui lòng tải ảnh/video lên hoặc dán link</span>
+        )}
+
+        {/* Audio Mute/Unmute toggle for video */}
+        {isVideo && activeVideo && !youTubeId && !isLivePreview && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsMuted((prev) => !prev);
+            }}
+            className="absolute bottom-3 right-3 sm:bottom-5 sm:right-5 z-30 p-2 sm:px-3 sm:py-1.5 rounded-full bg-black/60 hover:bg-[#8B1E21] text-white backdrop-blur-md border border-white/20 transition-all duration-200 hover:scale-105 active:scale-95 shadow-xl flex items-center gap-1.5 text-xs"
+            title={isMuted ? 'Bật âm thanh video' : 'Tắt tiếng video'}
+            aria-label={isMuted ? 'Bật âm thanh video' : 'Tắt tiếng video'}
+          >
+            {isMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            <span className="text-[11px] hidden sm:inline font-medium">{isMuted ? 'Bật tiếng' : 'Tắt tiếng'}</span>
+          </button>
+        )}
+
+        {/* 3. Optional Dark Overlay (OFF by default to preserve 100% original image colors) */}
+        {overlay && (
+          <div
+            className="absolute inset-0 pointer-events-none z-10 transition-all duration-500"
+            style={{
+              backgroundColor: `rgba(0, 0, 0, ${(overlayOpacity ?? 30) / 100})`,
+            }}
+          />
+        )}
+
+        {/* 4. Overlaid Text (Tablet / Laptop / Desktop only, or when heightClassOverride is used) */}
+        {hasText && !stackTextBelowOnMobile && (
+          <div
+            className={`absolute inset-0 z-20 flex flex-col justify-end text-white pointer-events-none ${typography.padding}`}
+          >
+            {renderTextBlock(false)}
           </div>
-        ) : null}
+        )}
+
+        {/* 5. Interactive Hints */}
+        {isInteractive && showDragHint && (
+          <div className="absolute bottom-2.5 right-2.5 z-30 pointer-events-none flex items-center gap-1.5 bg-black/75 backdrop-blur-md text-white px-2.5 py-1 rounded-full border border-white/20 text-[10.5px] shadow-lg">
+            {isFocalPointMode ? (
+              <>
+                <Crosshair className="w-3 h-3 text-[#C59B27]" />
+                <span>Nhấp lên ảnh để chọn tâm lấy nét ({resolvedFocal.x}%, {resolvedFocal.y}%)</span>
+              </>
+            ) : (
+              <>
+                <Move className="w-3 h-3 text-[#C59B27]" />
+                <span>Kéo ảnh để căn góc · Lăn chuột để Zoom</span>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* 6. Live Drag Coordinates Badge */}
+        {isInteractive && isDragging && (
+          <div className="absolute top-3 left-3 z-30 pointer-events-none bg-[#8B1E21]/90 backdrop-blur-md text-white px-3 py-1 rounded-lg text-xs font-mono font-bold shadow-2xl border border-red-400">
+            X: {activePosX}% · Y: {activePosY}%
+          </div>
+        )}
       </div>
 
-      {/* Floating Audio Mute/Unmute toggle for video */}
-      {isVideo && activeVideo && !youTubeId && !isLivePreview && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setIsMuted((prev) => !prev);
-          }}
-          className="absolute bottom-4 right-4 sm:bottom-6 sm:right-6 z-30 p-2 sm:px-3 sm:py-1.5 rounded-full bg-black/60 hover:bg-[#8B1E21] text-white backdrop-blur-md border border-white/20 transition-all duration-200 hover:scale-105 active:scale-95 shadow-xl flex items-center gap-1.5 text-xs"
-          title={isMuted ? 'Bật âm thanh video' : 'Tắt tiếng video'}
-          aria-label={isMuted ? 'Bật âm thanh video' : 'Tắt tiếng video'}
-        >
-          {isMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-          <span className="text-[11px] hidden sm:inline font-medium">{isMuted ? 'Bật tiếng' : 'Tắt tiếng'}</span>
-        </button>
-      )}
-
-      {/* 3. Lớp phủ Overlay với Opacity tùy chỉnh chính xác */}
-      {overlay && (
-        <div
-          className="absolute inset-0 pointer-events-none z-10 transition-all duration-500"
-          style={{
-            backgroundColor: `rgba(0, 0, 0, ${(overlayOpacity ?? 30) / 100})`,
-          }}
-        />
-      )}
-
-      {/* 4. Nội dung Banner (Chỉ hiển thị khi KHÔNG phải chế độ Pure Image và có dữ liệu) */}
-      {hasText && (
-        <div
-          className={`absolute inset-0 z-20 flex flex-col justify-end text-white pointer-events-none ${typography.padding}`}
-        >
-          <div className="max-w-2xl space-y-2 sm:space-y-3 pointer-events-auto">
-            {/* Phụ đề / Badge */}
-            {subtitle?.trim() && (
-              <div
-                className={`transition-all duration-700 ease-out transform ${
-                  isActive
-                    ? 'opacity-100 translate-y-0 delay-100'
-                    : 'opacity-0 translate-y-3'
-                }`}
-              >
-                <span
-                  className={`inline-block bg-[#C59B27] text-[#1E120D] font-bold rounded-sm shadow-md uppercase tracking-wider ${typography.badge}`}
-                >
-                  {subtitle}
-                </span>
-              </div>
-            )}
-
-            {/* Tiêu đề */}
-            {title?.trim() && (
-              <h2
-                className={`font-serif text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)] transition-all duration-700 ease-out transform ${typography.title} ${
-                  isActive
-                    ? 'opacity-100 translate-y-0 delay-200'
-                    : 'opacity-0 translate-y-4'
-                }`}
-              >
-                {title}
-              </h2>
-            )}
-
-            {/* Mô tả */}
-            {description?.trim() && (
-              <p
-                className={`text-gray-200 drop-shadow-[0_1px_4px_rgba(0,0,0,0.8)] font-light leading-relaxed max-w-xl transition-all duration-700 ease-out transform ${typography.desc} ${
-                  isActive
-                    ? 'opacity-100 translate-y-0 delay-300'
-                    : 'opacity-0 translate-y-4'
-                }`}
-              >
-                {description}
-              </p>
-            )}
-
-            {/* Nút bấm (Chỉ render nút nào có text thực sự) */}
-            {(linkText?.trim() || secondaryLinkText?.trim()) && (
-              <div
-                className={`pt-2 sm:pt-3 flex items-center gap-2.5 sm:gap-3.5 flex-wrap transition-all duration-700 ease-out transform ${
-                  isActive
-                    ? 'opacity-100 translate-y-0 delay-500'
-                    : 'opacity-0 translate-y-4'
-                }`}
-              >
-                {linkText?.trim() && (
-                  isLivePreview ? (
-                    <span
-                      className={`inline-flex items-center gap-1.5 bg-[#8B1E21] hover:bg-[#A32427] text-white font-semibold rounded-[4px] shadow-lg border border-[#A32427] transition-all cursor-pointer ${typography.btn}`}
-                    >
-                      <span>{linkText}</span>
-                      <ArrowRight size={14} />
-                    </span>
-                  ) : (
-                    <Link
-                      to={linkUrl || '/bo-mau'}
-                      className={`inline-flex items-center gap-1.5 bg-[#8B1E21] hover:bg-[#A32427] text-white font-semibold rounded-[4px] shadow-lg border border-[#A32427] transition-all hover:scale-105 active:scale-95 ${typography.btn}`}
-                    >
-                      <span>{linkText}</span>
-                      <ArrowRight size={14} />
-                    </Link>
-                  )
-                )}
-
-                {secondaryLinkText?.trim() && (
-                  isLivePreview ? (
-                    <span
-                      className={`inline-flex items-center gap-1.5 bg-black/40 hover:bg-black/60 backdrop-blur-md text-white font-medium rounded-[4px] border border-white/30 transition-all cursor-pointer ${typography.btn}`}
-                    >
-                      <span>{secondaryLinkText}</span>
-                    </span>
-                  ) : (
-                    <Link
-                      to={secondaryLinkUrl || '/lien-he'}
-                      className={`inline-flex items-center gap-1.5 bg-black/40 hover:bg-black/60 backdrop-blur-md text-white font-medium rounded-[4px] border border-white/30 transition-all hover:bg-black/70 ${typography.btn}`}
-                    >
-                      <span>{secondaryLinkText}</span>
-                    </Link>
-                  )
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 5. Gợi ý tương tác trực tiếp khi đang ở chế độ chỉnh sửa Live */}
-      {isInteractive && showDragHint && (
-        <div className="absolute bottom-2.5 right-2.5 z-30 pointer-events-none flex items-center gap-1.5 bg-black/75 backdrop-blur-md text-white px-2.5 py-1 rounded-full border border-white/20 text-[10.5px] shadow-lg animate-pulse">
-          <Move className="w-3 h-3 text-[#C59B27]" />
-          <span>Kéo ảnh trực tiếp trong khung để căn góc</span>
-        </div>
-      )}
-
-      {/* 6. Chỉ báo tọa độ kéo thả nổi góc trái khi đang kéo */}
-      {isInteractive && isDragging && (
-        <div className="absolute top-3 left-3 z-30 pointer-events-none bg-[#8B1E21]/90 backdrop-blur-md text-white px-3 py-1 rounded-lg text-xs font-mono font-bold shadow-2xl border border-red-400">
-          X: {positionX}px · Y: {positionY}px
+      {/* MOBILE STACKED CONTENT BELOW IMAGE (Never covers the image on small screens) */}
+      {stackTextBelowOnMobile && (
+        <div className="bg-[#1E120D] px-4 py-4 border-t border-white/10 text-white">
+          {renderTextBlock(true)}
         </div>
       )}
     </div>
