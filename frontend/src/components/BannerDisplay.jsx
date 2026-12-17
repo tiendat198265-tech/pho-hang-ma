@@ -421,9 +421,10 @@ export default function BannerDisplay({
               aria-hidden="true"
               className="w-full h-full object-cover scale-110 opacity-90"
               style={{
-                filter: 'blur(48px)',
-                transform: 'scale(1.15) translateZ(0)',
+                filter: 'blur(24px)',
+                transform: 'scale(1.12) translateZ(0)',
               }}
+              decoding="async"
             />
           </div>
         )}
@@ -516,6 +517,8 @@ export default function BannerDisplay({
                 src={activeImage}
                 alt={title || 'Phố Hàng Mã Banner'}
                 draggable={false}
+                decoding="async"
+                fetchPriority={isActive ? 'high' : 'low'}
                 onLoad={(e) => {
                   setImageError(false);
                   const nw = e.currentTarget.naturalWidth;

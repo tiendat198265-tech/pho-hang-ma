@@ -279,8 +279,9 @@ export default function HomePage() {
                   <img
                     src={cat.image || 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=400&q=80'}
                     alt={cat.name}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover group-hover:scale-104 transition-transform duration-300 ease-out"
-                    style={{ transform: 'translateZ(0)' }}
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
                 </div>
@@ -307,7 +308,7 @@ export default function HomePage() {
       </section>
 
       {/* 3. BỘ MẪU HÀNG MÃ / ĐÀN TRÀNG TIÊU BIỂU */}
-      <section className="py-16 border-b border-[#E6DFD5] bg-[#F4EFEB]">
+      <section className="py-16 border-b border-[#E6DFD5] bg-[#F4EFEB]" style={{ contentVisibility: 'auto', containIntrinsicSize: '1px 580px' }}>
         <div className="max-w-[1320px] mx-auto px-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-8 border-b border-[#E6DFD5] pb-3">
             <div>
@@ -337,6 +338,7 @@ export default function HomePage() {
                     alt={tpl.name}
                     className="w-full h-full object-cover rounded-[2px] transition-transform duration-300 group-hover:scale-[1.03]"
                     loading="lazy"
+                    decoding="async"
                   />
                   <span className="absolute top-3 left-3 seal-badge text-[10px]">
                     {tpl.category || 'QUY CHUẨN'}
@@ -454,6 +456,8 @@ export default function HomePage() {
                     <img
                       src={mb.imageUrl}
                       alt={mb.title}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -465,7 +469,7 @@ export default function HomePage() {
       )}
 
       {/* 4. SẢN PHẨM LẺ TIÊU BIỂU */}
-      <section className="py-16 border-b border-[#E6DFD5]">
+      <section className="py-16 border-b border-[#E6DFD5]" style={{ contentVisibility: 'auto', containIntrinsicSize: '1px 640px' }}>
         <div className="max-w-[1320px] mx-auto px-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-8 border-b border-[#E6DFD5] pb-3">
             <div>

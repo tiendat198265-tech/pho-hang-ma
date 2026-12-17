@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 
 const AuthContext = createContext(null);
 
@@ -36,13 +36,13 @@ export const AuthProvider = ({ children }) => {
     fetchUser();
   }, [token]);
 
-  const login = (newToken, userData) => {
+  const login = useCallback((newToken, userData) => {
     localStorage.setItem('pho_hang_ma_token', newToken);
     setToken(newToken);
     setUser(userData);
-  };
+  }, []);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     localStorage.removeItem('pho_hang_ma_token');
     localStorage.removeItem('pho_hang_ma_cart');
     localStorage.removeItem('pho_hang_ma_cart_guest');
@@ -57,31 +57,34 @@ export const AuthProvider = ({ children }) => {
     try {
       window.dispatchEvent(new CustomEvent('auth:logout'));
     } catch (e) {}
-  };
+  }, []);
 
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const isAdmin = user?.role === 'ADMIN' || isSuperAdmin;
   const isStaff = user?.role === 'STAFF' || isAdmin;
   const isCustomer = user?.role === 'CUSTOMER';
 
-  const updateUser = (updatedData) => {
+  const updateUser = useCallback((updatedData) => {
     setUser((prev) => (prev ? { ...prev, ...updatedData } : updatedData));
-  };
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({
+      user,
+      token,
+      loading,
+      login,
+      logout,
+      updateUser,
+      isAdmin,
+      isStaff,
+      isCustomer,
+    }),
+    [user, token, loading, login, logout, updateUser, isAdmin, isStaff, isCustomer]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        loading,
-        login,
-        logout,
-        updateUser,
-        isAdmin,
-        isStaff,
-        isCustomer,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

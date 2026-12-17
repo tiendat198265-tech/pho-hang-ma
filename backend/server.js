@@ -11,6 +11,7 @@ const { sanitizeInputs } = require('./middlewares/sanitizer');
 dotenv.config();
 
 const app = express();
+app.set('trust proxy', 1); // Accurate client IP behind Vercel/reverse proxy for rate limiting
 const PORT = process.env.PORT || 5001;
 const HOST = process.env.HOST || '0.0.0.0';
 
@@ -33,6 +34,9 @@ app.use(
     },
     frameguard: {
       action: 'sameorigin',
+    },
+    referrerPolicy: {
+      policy: 'strict-origin-when-cross-origin',
     },
     noSniff: true,
     xssFilter: true,

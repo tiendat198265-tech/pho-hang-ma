@@ -110,11 +110,8 @@ router.put('/:id/read', optionalAuth, async (req, res) => {
         }
       }
       await notification.save();
-    } else {
-      // Guest: if not user, mark isRead if it's general
-      notification.isRead = true;
-      await notification.save();
     }
+    // Guests track read status in localStorage without mutating shared global notifications
 
     res.json({ success: true, message: 'Đã đánh dấu thông báo đã đọc' });
   } catch (error) {
@@ -142,9 +139,8 @@ router.put('/read-all', optionalAuth, async (req, res) => {
           $addToSet: { readBy: userId },
         }
       );
-    } else {
-      await Notification.updateMany({ isGlobal: true }, { $set: { isRead: true } });
     }
+    // Guests track read status in localStorage without mutating shared global notifications
 
     res.json({ success: true, message: 'Đã đánh dấu tất cả là đã đọc' });
   } catch (error) {
@@ -153,8 +149,8 @@ router.put('/read-all', optionalAuth, async (req, res) => {
   }
 });
 
-// POST /api/notifications - Create new notification (admin or internal)
-router.post('/', optionalAuth, async (req, res) => {
+// POST /api/notifications - Create new notification (Admin / Staff only)
+router.post('/', verifyToken, requireRole('STAFF', 'ADMIN', 'SUPER_ADMIN'), async (req, res) => {
   try {
     const { title, message, type, link, recipient, isGlobal, metadata } = req.body;
 

@@ -30,7 +30,7 @@ export default function LoginPage() {
         login(data.token, data.user);
         if (redirectUrl && redirectUrl.startsWith('/') && !redirectUrl.startsWith('//')) {
           navigate(redirectUrl);
-        } else if (data.user.role === 'ADMIN' || data.user.role === 'STAFF') {
+        } else if (['ADMIN', 'SUPER_ADMIN', 'STAFF'].includes(data.user.role)) {
           navigate('/admin');
         } else {
           navigate('/tai-khoan');

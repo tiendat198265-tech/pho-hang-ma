@@ -2,18 +2,26 @@ const Product = require('../models/Product');
 const Category = require('../models/Category');
 const { logAudit } = require('../utils/auditLogger');
 
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // @desc    Public: Quick search for live search dropdown in navbar
 // @route   GET /api/products/quick-search?q=...
 exports.quickSearch = async (req, res) => {
   try {
-    const q = String(req.query.q || '').trim();
+    const q = String(req.query.q || '').trim().slice(0, 100);
     if (!q || q.length < 1) {
       return res.json({ success: true, products: [], categories: [], templates: [] });
     }
 
-    const regex = new RegExp(q, 'i');
-    const slugQuery = q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '.*');
-    const slugRegex = new RegExp(slugQuery, 'i');
+    const regex = new RegExp(escapeRegex(q), 'i');
+    const slugParts = q
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(escapeRegex);
+    const slugRegex = new RegExp(slugParts.join('.*'), 'i');
 
     // 1. Matching categories (by name or unaccented slug)
     const categories = await Category.find({
@@ -96,7 +104,7 @@ exports.getProducts = async (req, res) => {
     }
 
     if (search) {
-      const cleanSearch = String(search).trim();
+      const cleanSearch = escapeRegex(String(search).trim().slice(0, 100));
       const searchRegex = new RegExp(cleanSearch, 'i');
 
       // Also include products belonging to categories that match the search term
@@ -201,7 +209,7 @@ exports.getAdminProducts = async (req, res) => {
     }
 
     if (search) {
-      const cleanSearch = String(search).trim();
+      const cleanSearch = escapeRegex(String(search).trim().slice(0, 100));
       query.$or = [
         { name: { $regex: cleanSearch, $options: 'i' } },
         { sku: { $regex: cleanSearch, $options: 'i' } },

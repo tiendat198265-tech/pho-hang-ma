@@ -68,8 +68,7 @@
 }
 
 .animate-page-enter {
-  animation: pageEnter 280ms var(--ease-out-luxury) forwards;
-  will-change: opacity, transform;
+  animation: pageEnter 240ms var(--ease-out-luxury) forwards;
 }
 
 /* Standard FadeIn (for alerts, banners, badges) */
@@ -101,8 +100,7 @@
 .animate-scaleUp,
 .animate-zoomIn,
 .animate-modal {
-  animation: modalScaleIn 250ms var(--ease-out-luxury) forwards;
-  will-change: opacity, transform;
+  animation: modalScaleIn 220ms var(--ease-out-luxury) forwards;
 }
 
 /* Dropdown Menu Slide & Fade */
@@ -118,8 +116,7 @@
 }
 
 .animate-dropdown {
-  animation: dropdownFade 200ms var(--ease-out-luxury) forwards;
-  will-change: opacity, transform;
+  animation: dropdownFade 180ms var(--ease-out-luxury) forwards;
 }
 
 /* Mobile Drawer Slide Down */
@@ -135,8 +132,7 @@
 }
 
 .animate-drawer-down {
-  animation: drawerSlideDown 240ms var(--ease-out-luxury) forwards;
-  will-change: opacity, transform;
+  animation: drawerSlideDown 220ms var(--ease-out-luxury) forwards;
 }
 
 /* Toast Slide In */
@@ -152,8 +148,7 @@
 }
 
 .animate-toast {
-  animation: toastSlideIn 240ms var(--ease-out-luxury) forwards;
-  will-change: opacity, transform;
+  animation: toastSlideIn 220ms var(--ease-out-luxury) forwards;
 }
 
 /* Micro-blur helper (fallback for backdrop-blur-xs) */
@@ -192,9 +187,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transform: translateZ(0);
   transition: transform 160ms var(--ease-out-luxury), background-color 180ms ease, box-shadow 180ms ease;
-  will-change: transform;
 }
 
 .btn-primary:hover {
@@ -222,9 +215,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transform: translateZ(0);
   transition: transform 160ms var(--ease-out-luxury), background-color 180ms ease, border-color 180ms ease, color 180ms ease;
-  will-change: transform;
 }
 
 .btn-secondary:hover {
@@ -243,9 +234,7 @@
   background-color: #FFFFFF;
   border: 1px solid #E6DFD5;
   border-radius: 4px;
-  transform: translateZ(0);
-  transition: transform 220ms var(--ease-out-luxury), box-shadow 220ms var(--ease-out-luxury), border-color 200ms ease;
-  will-change: transform;
+  transition: transform 200ms var(--ease-out-luxury), box-shadow 200ms var(--ease-out-luxury), border-color 180ms ease;
 }
 
 .card-frame:hover {

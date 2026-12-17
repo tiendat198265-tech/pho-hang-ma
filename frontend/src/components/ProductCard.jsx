@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { ShoppingCart } from 'lucide-react';
 
-export default function ProductCard({ product }) {
+function ProductCard({ product }) {
   const { addToCart } = useCart();
 
   const formattedPrice = Number(product.price).toLocaleString('vi-VN');
@@ -94,3 +94,5 @@ export default function ProductCard({ product }) {
     </div>
   );
 }
+
+export default React.memo(ProductCard);

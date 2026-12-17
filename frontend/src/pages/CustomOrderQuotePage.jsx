@@ -29,7 +29,10 @@ export default function CustomOrderQuotePage() {
     setLoading(true);
     setErrorMsg('');
     try {
-      const res = await fetch(`/api/custom-orders/code/${targetCode}`);
+      const token = localStorage.getItem('pho_hang_ma_token');
+      const res = await fetch(`/api/custom-orders/code/${targetCode}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
       const data = await res.json();
       if (data.success && data.data) {
         setRequestData(data.data);
@@ -71,9 +74,13 @@ export default function CustomOrderQuotePage() {
 
     setActionLoading(true);
     try {
+      const token = localStorage.getItem('pho_hang_ma_token');
       const res = await fetch(`/api/custom-orders/${requestData._id}/respond-quote`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ action }),
       });
       const data = await res.json();

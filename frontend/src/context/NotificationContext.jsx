@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from './AuthContext';
 
 const NotificationContext = createContext(null);
@@ -154,7 +154,7 @@ export const NotificationProvider = ({ children }) => {
   };
 
   // Add custom client-side notification
-  const addNotification = (notif) => {
+  const addNotification = useCallback((notif) => {
     const newNotif = {
       _id: Date.now().toString(),
       title: notif.title || 'Thông báo mới',
@@ -167,23 +167,37 @@ export const NotificationProvider = ({ children }) => {
     };
     setNotifications((prev) => [newNotif, ...prev]);
     setUnreadCount((prev) => prev + 1);
-  };
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({
+      toasts,
+      showToast,
+      removeToast,
+      notifications,
+      unreadCount,
+      loading,
+      fetchNotifications,
+      markAsRead,
+      markAllAsRead,
+      addNotification,
+    }),
+    [
+      toasts,
+      showToast,
+      removeToast,
+      notifications,
+      unreadCount,
+      loading,
+      fetchNotifications,
+      markAsRead,
+      markAllAsRead,
+      addNotification,
+    ]
+  );
 
   return (
-    <NotificationContext.Provider
-      value={{
-        toasts,
-        showToast,
-        removeToast,
-        notifications,
-        unreadCount,
-        loading,
-        fetchNotifications,
-        markAsRead,
-        markAllAsRead,
-        addNotification,
-      }}
-    >
+    <NotificationContext.Provider value={contextValue}>
       {children}
     </NotificationContext.Provider>
   );

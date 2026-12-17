@@ -126,11 +126,30 @@ exports.getRequestByCode = async (req, res) => {
     const request = await CustomOrderRequest.findOne({ requestCode: req.params.code })
       .populate('templateId')
       .populate('items.productId')
-      .populate('adminQuote.quotedBy', 'name phone')
+      .populate('adminQuote.quotedBy', 'name')
       .lean();
 
     if (!request) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy yêu cầu' });
+    }
+
+    const isStaffOrAdmin =
+      req.user && ['STAFF', 'ADMIN', 'SUPER_ADMIN'].includes(req.user.role);
+    const isOwner =
+      req.user &&
+      request.customerId &&
+      String(request.customerId) === String(req.user._id);
+
+    // Mask customer personal contact details for unauthenticated / non-owner lookups
+    if (!isStaffOrAdmin && !isOwner && request.customerInfo) {
+      const maskPhone = (p) =>
+        p && p.length >= 6 ? `${p.slice(0, 3)}****${p.slice(-3)}` : '***';
+      request.customerInfo = {
+        ...request.customerInfo,
+        phone: maskPhone(request.customerInfo.phone),
+        email: request.customerInfo.email ? '***' : '',
+        address: request.customerInfo.address ? 'Đã ẩn vì bảo mật' : '',
+      };
     }
 
     res.json({ success: true, data: request });

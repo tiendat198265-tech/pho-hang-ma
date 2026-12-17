@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 
 const SettingsContext = createContext({
   settings: {},
@@ -24,7 +24,7 @@ export function SettingsProvider({ children }) {
   });
   const [loading, setLoading] = useState(true);
 
-  const fetchSettings = async () => {
+  const fetchSettings = useCallback(async () => {
     try {
       const res = await fetch('/api/settings');
       const data = await res.json();
@@ -44,19 +44,19 @@ export function SettingsProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchSettings();
+  }, [fetchSettings]);
+
+  const setLogoOptimistic = useCallback((newUrl) => {
+    setSettings((prev) => ({ ...prev, logo_url: newUrl }));
   }, []);
 
-  const setLogoOptimistic = (newUrl) => {
-    setSettings((prev) => ({ ...prev, logo_url: newUrl }));
-  };
-
-  const setSettingsOptimistic = (newSettings) => {
+  const setSettingsOptimistic = useCallback((newSettings) => {
     setSettings((prev) => ({ ...prev, ...newSettings }));
-  };
+  }, []);
 
   const logoType = settings.logo_type || 'TEXT';
   const logoText = settings.logo_text || 'TUYẾT MÃ';
@@ -64,21 +64,35 @@ export function SettingsProvider({ children }) {
   const logoTagline = settings.logo_tagline || 'LÀNG NGHỀ THƯỜNG TÍN';
   const logoUrl = settings.logo_url || '/logo.png';
 
+  const contextValue = useMemo(
+    () => ({
+      settings,
+      logoType,
+      logoText,
+      logoHighlight,
+      logoTagline,
+      logoUrl,
+      loading,
+      refreshSettings: fetchSettings,
+      setLogoOptimistic,
+      setSettingsOptimistic,
+    }),
+    [
+      settings,
+      logoType,
+      logoText,
+      logoHighlight,
+      logoTagline,
+      logoUrl,
+      loading,
+      fetchSettings,
+      setLogoOptimistic,
+      setSettingsOptimistic,
+    ]
+  );
+
   return (
-    <SettingsContext.Provider
-      value={{
-        settings,
-        logoType,
-        logoText,
-        logoHighlight,
-        logoTagline,
-        logoUrl,
-        loading,
-        refreshSettings: fetchSettings,
-        setLogoOptimistic,
-        setSettingsOptimistic,
-      }}
-    >
+    <SettingsContext.Provider value={contextValue}>
       {children}
     </SettingsContext.Provider>
   );

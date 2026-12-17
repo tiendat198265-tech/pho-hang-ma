@@ -229,7 +229,7 @@ exports.getMyOrders = async (req, res) => {
 exports.getOrderByCode = async (req, res) => {
   try {
     const order = await Order.findOne({ orderCode: req.params.code })
-      .populate('customerId', 'name email phone nameHistory')
+      .populate('customerId', 'name email phone')
       .populate('items.productId')
       .lean();
     if (!order) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn hàng' });
