@@ -1,10 +1,19 @@
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 
-const uploadDir = path.join(__dirname, '../uploads');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const uploadDir = isServerless
+  ? path.join(os.tmpdir(), 'pho-hang-ma-uploads')
+  : path.join(__dirname, '../uploads');
+
+try {
+  if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+  }
+} catch (err) {
+  console.warn('Upload directory init warning:', err.message);
 }
 
 const storage = multer.diskStorage({
@@ -51,5 +60,17 @@ const upload = multer({
   },
   fileFilter: fileFilter,
 });
+
+// Memory storage for persistent DB / Cloudinary uploads on serverless environments (Vercel)
+const memoryUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 60 * 1024 * 1024,
+    files: 5,
+  },
+  fileFilter: fileFilter,
+});
+
+upload.memoryUpload = memoryUpload;
 
 module.exports = upload;

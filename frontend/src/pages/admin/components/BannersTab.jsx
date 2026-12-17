@@ -450,82 +450,140 @@ export default function BannersTab({ token }) {
     setIsModalOpen(true);
   };
 
-  // Upload 1 ảnh duy nhất cho mọi thiết bị (tự động căn vừa Mobile, Tablet, Laptop, Desktop)
+  // Nén thông minh chỉ khi file > 3.2MB để tránh lỗi giới hạn 4.5MB của Vercel Serverless nhưng vẫn giữ độ nét cao (tối đa 1920px)
+  const prepareImageForUpload = async (file) => {
+    const MAX_BYTES = 3.2 * 1024 * 1024;
+    if (
+      file.size <= MAX_BYTES ||
+      file.type === 'image/gif' ||
+      file.type === 'image/svg+xml'
+    ) {
+      return file;
+    }
+
+    return new Promise((resolve) => {
+      const img = new Image();
+      const tempUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(tempUrl);
+        const maxW = 1920;
+        const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
+        const targetW = Math.round(img.naturalWidth * scale);
+        const targetH = Math.round(img.naturalHeight * scale);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        const tryExport = (quality) => {
+          canvas.toBlob(
+            (blob) => {
+              if (!blob) {
+                resolve(file);
+                return;
+              }
+              if (blob.size > MAX_BYTES && quality > 0.72) {
+                tryExport(Number((quality - 0.1).toFixed(2)));
+                return;
+              }
+              const baseName = file.name.replace(/\.[^.]+$/, '') || 'banner';
+              resolve(new File([blob], `${baseName}.webp`, { type: 'image/webp' }));
+            },
+            'image/webp',
+            quality
+          );
+        };
+        tryExport(0.92);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(tempUrl);
+        resolve(file);
+      };
+      img.src = tempUrl;
+    });
+  };
+
+  // Upload 1 ảnh duy nhất cho mọi thiết bị — chỉ lưu URL vĩnh viễn từ máy chủ, tuyệt đối không lưu link tạm blob:
   const handleUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/svg+xml'];
     if (!validTypes.includes(file.type) && !file.name.match(/\.(jpg|jpeg|png|webp|gif|avif|svg)$/i)) {
-      alert('Định dạng không hỗ trợ! Vui lòng chọn ảnh định dạng JPG, PNG, WEBP, GIF hoặc AVIF.');
+      setFormError('Định dạng không hỗ trợ! Vui lòng chọn ảnh JPG, PNG, WEBP, GIF hoặc AVIF.');
       return;
     }
 
-    if (file.size > 10 * 1024 * 1024) {
-      alert('Ảnh có dung lượng quá lớn (vượt quá 10MB). Vui lòng chọn ảnh nhẹ hơn để tải trang nhanh nhất.');
+    if (file.size > 15 * 1024 * 1024) {
+      setFormError('Ảnh vượt quá 15MB. Vui lòng chọn ảnh nhẹ hơn.');
       return;
     }
 
-    const localBlobUrl = URL.createObjectURL(file);
-    setFormData((prev) => ({
-      ...prev,
-      imageUrl: localBlobUrl,
-      mobileImageUrl: '',
-      fitMode: 'contain',
-      aspectRatio: null,
-      deviceSettings: createDefaultDeviceSettings(),
-      focalPoint: { x: 50, y: 50 },
-    }));
-
+    setFormError(null);
     try {
       setUploadingDesktop(true);
+      const readyFile = await prepareImageForUpload(file);
+
       const uploadData = new FormData();
-      uploadData.append('image', file);
+      uploadData.append('image', readyFile);
 
       const res = await fetch('/api/banners/upload', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
         body: uploadData,
       });
-      const data = await res.json();
-      const uploadedUrl = data.imageUrl || data.url || data.data?.imageUrl || data.data?.url;
 
-      if (data.success && uploadedUrl) {
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+
+      const uploadedUrl = data?.imageUrl || data?.url || data?.data?.imageUrl || data?.data?.url;
+
+      if (res.ok && data?.success && uploadedUrl && !String(uploadedUrl).startsWith('blob:')) {
         setFormData((prev) => ({
           ...prev,
           imageUrl: uploadedUrl,
           mobileImageUrl: '',
+          fitMode: 'contain',
+          aspectRatio: null,
+          deviceSettings: createDefaultDeviceSettings(),
+          focalPoint: { x: 50, y: 50 },
         }));
-        showToast('Đã tải ảnh lên thành công! Hệ thống tự động căn vừa trên mọi thiết bị.');
+        showToast('Đã tải ảnh lên máy chủ thành công! Tự động tối ưu trên mọi thiết bị.');
       } else {
-        alert(data.message || 'Lỗi tải ảnh lên máy chủ, vui lòng thử lại.');
+        setFormError(data?.message || `Tải ảnh thất bại (mã ${res.status}). Vui lòng thử lại.`);
       }
     } catch (err) {
       console.error('Lỗi upload banner:', err);
-      alert('Không thể kết nối đến máy chủ khi tải ảnh.');
+      setFormError('Không thể kết nối đến máy chủ khi tải ảnh. Vui lòng kiểm tra mạng và thử lại.');
     } finally {
       setUploadingDesktop(false);
       if (desktopInputRef.current) desktopInputRef.current.value = '';
     }
   };
 
-  // Upload 1 video duy nhất cho mọi thiết bị (MP4, WEBM, MOV tối đa 60MB)
+  // Upload 1 video duy nhất cho mọi thiết bị (MP4, WEBM, MOV) — tuyệt đối không lưu link tạm blob:
   const handleVideoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 60 * 1024 * 1024) {
-      alert('Video có dung lượng vượt quá 60MB. Vui lòng chọn video nhẹ hơn.');
+    if (file.size > 14 * 1024 * 1024) {
+      setFormError('Video tải trực tiếp tối đa 14MB (với video dài hơn, vui lòng dán link YouTube hoặc MP4 trực tiếp).');
       return;
     }
 
-    const localBlobUrl = URL.createObjectURL(file);
-    setFormData((prev) => ({
-      ...prev,
-      mediaType: 'video',
-      videoUrl: localBlobUrl,
-      mobileVideoUrl: '',
-    }));
+    setFormError(null);
     setUploadingDesktopVideo(true);
 
     try {
@@ -537,10 +595,17 @@ export default function BannersTab({ token }) {
         headers: { Authorization: `Bearer ${token}` },
         body: uploadData,
       });
-      const data = await res.json();
-      const uploadedUrl = data.videoUrl || data.url || data.imageUrl || data.data?.videoUrl || data.data?.url;
 
-      if (data.success && uploadedUrl) {
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+
+      const uploadedUrl = data?.videoUrl || data?.url || data?.imageUrl || data?.data?.videoUrl || data?.data?.url;
+
+      if (res.ok && data?.success && uploadedUrl && !String(uploadedUrl).startsWith('blob:')) {
         setFormData((prev) => ({
           ...prev,
           mediaType: 'video',
@@ -549,11 +614,11 @@ export default function BannersTab({ token }) {
         }));
         showToast('Đã tải video lên thành công!');
       } else {
-        alert(data.message || 'Lỗi tải video lên máy chủ, vui lòng thử lại.');
+        setFormError(data?.message || `Tải video thất bại (mã ${res.status}).`);
       }
     } catch (err) {
       console.error('Lỗi upload video:', err);
-      alert('Không thể kết nối đến máy chủ khi tải video.');
+      setFormError('Không thể kết nối đến máy chủ khi tải video.');
     } finally {
       setUploadingDesktopVideo(false);
       if (desktopVideoInputRef.current) desktopVideoInputRef.current.value = '';
@@ -564,21 +629,34 @@ export default function BannersTab({ token }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    if (uploadingDesktop || uploadingDesktopVideo) {
+      setFormError('Đang tải file lên máy chủ, vui lòng chờ hoàn tất trước khi lưu.');
+      return;
+    }
+
     // Tiêu đề bắt buộc nếu không ở chế độ thuần ảnh
     if (!formData.title.trim() && !formData.isPureImage) {
       setFormError('Vui lòng nhập tiêu đề banner hoặc bật chế độ "Banner ảnh thuần"');
       return;
     }
 
-    // Kiểm tra media bắt buộc
+    // Kiểm tra media bắt buộc và chặn tuyệt đối link tạm blob:
     if (formData.mediaType === 'video') {
       if (!formData.videoUrl.trim() && !formData.imageUrl.trim()) {
         setFormError('Vui lòng tải lên video hoặc dán đường dẫn video cho banner');
         return;
       }
+      if (/^blob:/i.test(formData.videoUrl) || /^blob:/i.test(formData.imageUrl)) {
+        setFormError('Video/Ảnh hiện tại là link tạm chưa lưu được lên máy chủ. Vui lòng tải lại file.');
+        return;
+      }
     } else {
       if (!formData.imageUrl.trim()) {
         setFormError('Vui lòng tải lên ảnh cho banner');
+        return;
+      }
+      if (/^blob:/i.test(formData.imageUrl)) {
+        setFormError('Ảnh hiện tại là link tạm (blob) sẽ bị mất khi tải lại trang. Vui lòng bấm tải lại ảnh lên.');
         return;
       }
     }
@@ -1081,13 +1159,19 @@ export default function BannersTab({ token }) {
                               </div>
                             ) : formData.imageUrl ? (
                               <div className="space-y-2 w-full">
-                                <div className="h-24 w-full rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center border border-gray-200">
-                                  <img
-                                    src={formData.imageUrl}
-                                    alt="Banner Preview"
-                                    className="h-full w-full object-contain"
-                                  />
-                                </div>
+                                {/^blob:/i.test(formData.imageUrl) ? (
+                                  <div className="p-3 bg-rose-50 border border-rose-300 rounded-lg text-rose-700 text-xs font-semibold">
+                                    ⚠️ Ảnh cũ bị lưu dưới dạng link tạm (blob) nên bị mất khi tải lại trang. Vui lòng bấm vào đây để tải lại ảnh lên (sẽ lưu vĩnh viễn).
+                                  </div>
+                                ) : (
+                                  <div className="h-24 w-full rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center border border-gray-200">
+                                    <img
+                                      src={formData.imageUrl}
+                                      alt="Banner Preview"
+                                      className="h-full w-full object-contain"
+                                    />
+                                  </div>
+                                )}
                                 <div className="text-xs font-semibold text-emerald-700 flex items-center justify-center gap-1">
                                   <Check className="w-4 h-4" />
                                   <span>Nhấp để thay ảnh khác (Dùng chung mọi thiết bị)</span>
@@ -1982,15 +2066,19 @@ export default function BannersTab({ token }) {
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={submitting}
+                disabled={submitting || uploadingDesktop || uploadingDesktopVideo}
                 className="px-8 py-2.5 text-xs font-bold text-white bg-[#8B1E21] hover:bg-[#A32427] rounded-xl shadow-md hover:shadow-lg flex items-center gap-2 transition-all disabled:opacity-50 active:scale-95"
               >
-                {submitting ? (
+                {submitting || uploadingDesktop || uploadingDesktopVideo ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <UploadCloud className="w-4 h-4" />
                 )}
-                <span>Lưu & Áp Dụng Banner</span>
+                <span>
+                  {uploadingDesktop || uploadingDesktopVideo
+                    ? 'Đang tải file lên...'
+                    : 'Lưu & Áp Dụng Banner'}
+                </span>
               </button>
             </div>
           </div>

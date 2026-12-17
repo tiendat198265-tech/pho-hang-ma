@@ -99,6 +99,7 @@ export default function BannerDisplay({
   const deviceKey = mapDevicePropToKey(device) || getDeviceKey(measuredWidth);
 
   const [naturalRatio, setNaturalRatio] = useState(0);
+  const [imageError, setImageError] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef({ startX: 0, startY: 0, posX: 0, posY: 0, frameW: 1, frameH: 1 });
   const [isMuted, setIsMuted] = useState(videoMuted !== false);
@@ -107,7 +108,7 @@ export default function BannerDisplay({
     setIsMuted(videoMuted !== false);
   }, [videoMuted]);
 
-  // Reset natural ratio when image source changes
+  // Reset natural ratio & error state when image source changes
   const activeImage =
     deviceKey === 'mobile' && mobileImageUrl
       ? mobileImageUrl
@@ -115,6 +116,7 @@ export default function BannerDisplay({
 
   useEffect(() => {
     setNaturalRatio(0);
+    setImageError(false);
   }, [activeImage]);
 
   // Video playback management
@@ -403,7 +405,7 @@ export default function BannerDisplay({
         onWheel={handleWheel}
       >
         {/* 1. Soft Blurred Backdrop (Preserves original photo colors, fills side/top gaps seamlessly) */}
-        {bgStyle === 'blur' && activeImage && !isVideo && (
+        {bgStyle === 'blur' && activeImage && !imageError && !isVideo && (
           <div
             className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none"
             style={{ transform: 'translateZ(0)' }}
@@ -494,7 +496,7 @@ export default function BannerDisplay({
                 className={`w-full h-full pointer-events-none select-none ${effectiveFitClass}`}
               />
             </div>
-          ) : activeImage ? (
+          ) : activeImage && !imageError ? (
             <div
               className="w-full h-full overflow-hidden flex items-center justify-center"
               style={{
@@ -510,6 +512,7 @@ export default function BannerDisplay({
                 alt={title || 'Phố Hàng Mã Banner'}
                 draggable={false}
                 onLoad={(e) => {
+                  setImageError(false);
                   const nw = e.currentTarget.naturalWidth;
                   const nh = e.currentTarget.naturalHeight;
                   if (nw > 0 && nh > 0) {
@@ -520,6 +523,9 @@ export default function BannerDisplay({
                     }
                   }
                 }}
+                onError={() => {
+                  setImageError(true);
+                }}
                 style={{
                   willChange: 'transform',
                   transform: 'translateZ(0)',
@@ -529,9 +535,15 @@ export default function BannerDisplay({
               />
             </div>
           ) : isInteractive || isLivePreview ? (
-            <div className="flex flex-col items-center justify-center text-white/40 gap-2 p-4 text-center">
-              <span className="text-sm font-light">Chưa có hình ảnh hoặc video banner</span>
-              <span className="text-xs text-white/30">Vui lòng tải lên 1 ảnh duy nhất để tự động căn vừa mọi thiết bị</span>
+            <div className="flex flex-col items-center justify-center text-white/60 gap-2 p-4 text-center">
+              <span className="text-sm font-light">
+                {imageError
+                  ? 'Không tải được ảnh banner (link ảnh cũ bị lỗi hoặc đã hết hạn)'
+                  : 'Chưa có hình ảnh hoặc video banner'}
+              </span>
+              <span className="text-xs text-white/40">
+                Vui lòng tải lên 1 ảnh duy nhất để tự động tối ưu mọi thiết bị
+              </span>
             </div>
           ) : null}
         </div>

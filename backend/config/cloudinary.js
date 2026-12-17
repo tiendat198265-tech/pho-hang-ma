@@ -49,8 +49,35 @@ const uploadToCloudinary = async (filePath, folder = 'pho-hang-ma') => {
   });
 };
 
+const uploadBufferToCloudinary = async (buffer, folder = 'pho-hang-ma') => {
+  if (!isCloudinaryConfigured()) {
+    throw new Error('Cloudinary environment variables not configured');
+  }
+
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder,
+        resource_type: 'auto',
+      },
+      (error, result) => {
+        if (error) return reject(error);
+        resolve({
+          url: result.secure_url,
+          secure_url: result.secure_url,
+          public_id: result.public_id,
+          format: result.format,
+          bytes: result.bytes,
+        });
+      }
+    );
+    stream.end(buffer);
+  });
+};
+
 module.exports = {
   cloudinary,
   isCloudinaryConfigured,
   uploadToCloudinary,
+  uploadBufferToCloudinary,
 };

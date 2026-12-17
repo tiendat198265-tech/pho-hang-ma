@@ -1,4 +1,12 @@
 const Banner = require('../models/Banner');
+const BannerMedia = require('../models/BannerMedia');
+const path = require('path');
+const fs = require('fs');
+
+const hasBlobUrl = (body = {}) => {
+  const fields = ['imageUrl', 'mobileImageUrl', 'videoUrl', 'mobileVideoUrl'];
+  return fields.some((k) => typeof body[k] === 'string' && body[k].trim().toLowerCase().startsWith('blob:'));
+};
 
 // Lấy danh sách banner đang hoạt động cho trang khách
 exports.getBanners = async (req, res) => {
@@ -73,6 +81,12 @@ exports.getBannerById = async (req, res) => {
 // Admin: Tạo banner mới
 exports.createBanner = async (req, res) => {
   try {
+    if (hasBlobUrl(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Ảnh/Video chưa được tải lên máy chủ hoàn tất (phát hiện link tạm blob). Vui lòng đợi tải lên xong rồi lưu lại.',
+      });
+    }
     const {
       title,
       subtitle,
@@ -150,6 +164,12 @@ exports.createBanner = async (req, res) => {
 // Admin: Cập nhật banner
 exports.updateBanner = async (req, res) => {
   try {
+    if (hasBlobUrl(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Ảnh/Video chưa được tải lên máy chủ hoàn tất (phát hiện link tạm blob). Vui lòng đợi tải lên xong rồi lưu lại.',
+      });
+    }
     const banner = await Banner.findByIdAndUpdate(
       req.params.id,
       { ...req.body },
@@ -208,30 +228,83 @@ exports.deleteBanner = async (req, res) => {
   }
 };
 
-// Admin: Tải ảnh hoặc video banner từ máy tính lên máy chủ
+// Public: Phục vụ ảnh/media banner lưu trữ vĩnh viễn từ MongoDB
+exports.getBannerMedia = async (req, res) => {
+  try {
+    const media = await BannerMedia.findById(req.params.id);
+    if (!media || !media.data) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy ảnh banner' });
+    }
+
+    res.setHeader('Content-Type', media.contentType || 'image/jpeg');
+    res.setHeader('Content-Length', media.data.length);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    return res.send(media.data);
+  } catch (error) {
+    return res.status(404).json({ success: false, message: 'Ảnh banner không tồn tại' });
+  }
+};
+
+// Admin: Tải ảnh hoặc video banner lên máy chủ (lưu vĩnh viễn trên Cloudinary hoặc MongoDB)
 exports.uploadBannerImage = async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'Vui lòng chọn file ảnh hoặc video để tải lên' });
     }
 
-    let fileUrl = `/uploads/${req.file.filename}`;
-    const { isCloudinaryConfigured, uploadToCloudinary } = require('../config/cloudinary');
+    const originalName = req.file.originalname || 'banner-media';
+    const ext = path.extname(originalName).toLowerCase() || '.jpg';
+    const base = path.basename(originalName, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30) || 'banner';
+    const safeFilename = `${base}-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`;
 
+    const isVideo = Boolean(
+      (req.file.mimetype && req.file.mimetype.startsWith('video/')) ||
+        ['.mp4', '.webm', '.mov', '.ogg'].includes(ext)
+    );
+
+    const fileBuffer = req.file.buffer || (req.file.path ? fs.readFileSync(req.file.path) : null);
+    if (!fileBuffer) {
+      return res.status(400).json({ success: false, message: 'Không đọc được dữ liệu file tải lên' });
+    }
+
+    let fileUrl = '';
+    const { isCloudinaryConfigured, uploadBufferToCloudinary, uploadToCloudinary } = require('../config/cloudinary');
+
+    // 1. Ưu tiên Cloudinary nếu đã cấu hình
     if (isCloudinaryConfigured()) {
       try {
-        const cloudResult = await uploadToCloudinary(req.file.path, 'pho-hang-ma/banners');
+        const cloudResult = req.file.buffer
+          ? await uploadBufferToCloudinary(req.file.buffer, 'pho-hang-ma/banners')
+          : await uploadToCloudinary(req.file.path, 'pho-hang-ma/banners');
         fileUrl = cloudResult.secure_url;
       } catch (cErr) {
-        console.warn('Cloudinary upload warning, falling back to local file:', cErr.message);
+        console.warn('Cloudinary upload warning, falling back to MongoDB BannerMedia:', cErr.message);
       }
     }
 
-    const isVideo = Boolean(
-      req.file.mimetype &&
-      (req.file.mimetype.startsWith('video/') ||
-        ['.mp4', '.webm', '.mov', '.ogg'].some((ext) => req.file.filename.toLowerCase().endsWith(ext)))
-    );
+    // 2. Lưu vĩnh viễn vào MongoDB (không bị mất khi reload trang hoặc serverless cold start)
+    if (!fileUrl) {
+      if (fileBuffer.length <= 14 * 1024 * 1024) {
+        const mediaDoc = await BannerMedia.create({
+          filename: safeFilename,
+          contentType: req.file.mimetype || (isVideo ? 'video/mp4' : 'image/jpeg'),
+          size: fileBuffer.length,
+          data: fileBuffer,
+        });
+        fileUrl = `/api/banners/media/${mediaDoc._id}`;
+      } else if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+        const localDir = path.join(__dirname, '../uploads');
+        if (!fs.existsSync(localDir)) fs.mkdirSync(localDir, { recursive: true });
+        fs.writeFileSync(path.join(localDir, safeFilename), fileBuffer);
+        fileUrl = `/uploads/${safeFilename}`;
+      } else {
+        return res.status(400).json({
+          success: false,
+          message: 'File vượt quá giới hạn 14MB trên máy chủ. Vui lòng chọn file nhẹ hơn hoặc dán URL trực tiếp.',
+        });
+      }
+    }
 
     res.json({
       success: true,
@@ -247,9 +320,9 @@ exports.uploadBannerImage = async (req, res) => {
         videoUrl: fileUrl,
         isVideo,
         mediaType: isVideo ? 'video' : 'image',
-        filename: req.file.filename,
+        filename: safeFilename,
       },
-      filename: req.file.filename,
+      filename: safeFilename,
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

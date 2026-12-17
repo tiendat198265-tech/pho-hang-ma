@@ -4,13 +4,14 @@ const bannerController = require('../controllers/bannerController');
 const { verifyToken, requireRole } = require('../middlewares/auth');
 const upload = require('../middlewares/upload');
 
-// Public route: Lấy banner active theo vị trí
+// Public routes: Lấy banner active theo vị trí & phục vụ ảnh banner lưu trong DB
 router.get('/', bannerController.getBanners);
+router.get('/media/:id', bannerController.getBannerMedia);
 
 // Admin routes
 router.get('/admin', verifyToken, requireRole('ADMIN', 'STAFF'), bannerController.getAdminBanners);
 router.get('/admin/:id', verifyToken, requireRole('ADMIN', 'STAFF'), bannerController.getBannerById);
-router.post('/upload', verifyToken, requireRole('ADMIN', 'STAFF'), upload.single('image'), bannerController.uploadBannerImage);
+router.post('/upload', verifyToken, requireRole('ADMIN', 'STAFF'), upload.memoryUpload.single('image'), bannerController.uploadBannerImage);
 // Create banner (support both / and /admin)
 router.post('/', verifyToken, requireRole('ADMIN'), bannerController.createBanner);
 router.post('/admin', verifyToken, requireRole('ADMIN'), bannerController.createBanner);
